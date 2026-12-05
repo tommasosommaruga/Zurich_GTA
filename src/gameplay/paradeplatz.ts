@@ -99,7 +99,12 @@ function along(edge: EdgeMid, t: number): StreetStand {
 }
 
 /** Stand on the nearest street, looking toward the far end of that edge. */
-export function standOnStreet(graph: RoadGraphFile, x: number, z: number, block: Block): StreetStand {
+export function standOnStreet(
+  graph: RoadGraphFile,
+  x: number,
+  z: number,
+  block: Block,
+): StreetStand {
   const edges = drivableEdges(graph, block);
   let best: EdgeMid | null = null;
   let bestDistance = Infinity;

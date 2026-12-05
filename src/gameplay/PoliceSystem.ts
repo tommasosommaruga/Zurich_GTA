@@ -102,7 +102,7 @@ export class PoliceSystem {
     }
     const desired = wanted >= 3 ? 2 : 1;
     while (this.units.length < desired) {
-      const spawned = this.spawn(playerX, playerZ, graph, block, ground);
+      const spawned = this.spawn(playerX, playerZ, graph, block, ground, this.units.length);
       if (!spawned) break;
     }
     let damage = 0;
@@ -146,12 +146,21 @@ export class PoliceSystem {
     graph: RoadGraphFile,
     block: Block,
     ground: (x: number, z: number) => number,
+    slot: number,
   ): boolean {
-    const spot = pointAbout(graph, playerX, playerZ, block, SPAWN_DISTANCE_M);
+    const spot = pointAbout(graph, playerX, playerZ, block, SPAWN_DISTANCE_M + slot * 18);
     if (!spot) return false;
     const heading = Math.atan2(playerX - spot.x, -(playerZ - spot.z));
     const y = ground(spot.x, spot.z) + carGroundClearance();
-    const vehicle = createCar(this.world, this.scene, 80 + this.serial, spot.x, y, spot.z, heading, {
+    const vehicle = createCar(
+      this.world,
+      this.scene,
+      80 + this.serial,
+      spot.x,
+      y,
+      spot.z,
+      heading,
+      {
       color: "#f4f7fb",
       accent: "#1d4e89",
     });
@@ -164,7 +173,10 @@ export class PoliceSystem {
   }
 }
 
-function lamp(color: string, x: number): { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial } {
+function lamp(
+  color: string,
+  x: number,
+): { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial } {
   const material = new THREE.MeshStandardMaterial({
     color,
     emissive: color,

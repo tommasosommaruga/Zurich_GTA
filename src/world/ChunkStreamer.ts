@@ -121,7 +121,9 @@ export class ChunkStreamer {
   private async request(cx: number, cz: number): Promise<void> {
     if (cx < this.manifest.minCx || cx > this.manifest.maxCx) return;
     if (cz < this.manifest.minCz || cz > this.manifest.maxCz) return;
-    if (cx < this.playMinCx || cx > this.playMaxCx || cz < this.playMinCz || cz > this.playMaxCz) return;
+    const outsideX = cx < this.playMinCx || cx > this.playMaxCx;
+    const outsideZ = cz < this.playMinCz || cz > this.playMaxCz;
+    if (outsideX || outsideZ) return;
     const key = chunkKey(cx, cz);
     if (this.loaded.has(key) || this.pending.has(key)) return;
     this.pending.add(key);

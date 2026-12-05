@@ -1,17 +1,34 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
+import { createHumanFigure, type AnimatedFigure } from "../assets/ModelLibrary";
 import { PHYSICS } from "../config/zurichConfig";
 import type { ControlState } from "../engine/Input";
 import { PLAYER_FILTER } from "../physics/groups";
+
+export interface PlayerTuning {
+  walkSpeedMult: number;
+  sprintSpeedMult: number;
+  jumpMult: number;
+  gravityMult: number;
+}
+
+const DEFAULT_TUNING: PlayerTuning = {
+  walkSpeedMult: 1,
+  sprintSpeedMult: 1,
+  jumpMult: 1,
+  gravityMult: 1,
+};
 
 export class PlayerController {
   readonly group = new THREE.Group();
   readonly body: RAPIER.RigidBody;
   readonly collider: RAPIER.Collider;
   private readonly controller: RAPIER.KinematicCharacterController;
+  private readonly figure: AnimatedFigure;
   private verticalVelocity = 0;
   private grounded = false;
   private fallSpeed = 0;
+  private punchTimer = 0;
   private placed: { x: number; y: number; z: number } | null = null;
   swimming = false;
   active = true;
@@ -30,7 +47,8 @@ export class PlayerController {
     this.controller.enableSnapToGround(0.35);
     this.controller.setSlideEnabled(true);
     this.controller.setApplyImpulsesToDynamicBodies(true);
-    this.group.add(this.characterMesh());
+    this.figure = createHumanFigure("player", 0);
+    this.group.add(this.figure.group);
     this.group.position.set(x, y, z);
     scene.add(this.group);
   }
@@ -60,6 +78,10 @@ export class PlayerController {
     }
   }
 
+  triggerPunch(): void {
+    this.punchTimer = 0.28;
+  }
+
   consumeFallDamage(): number {
     if (!this.grounded || this.fallSpeed > -13) {
       if (this.grounded) this.fallSpeed = 0;
@@ -70,13 +92,25 @@ export class PlayerController {
     return damage;
   }
 
-  update(dt: number, control: ControlState, yaw: number, waterY: number | null): void {
+  update(
+    dt: number,
+    control: ControlState,
+    yaw: number,
+    waterY: number | null,
+    tuning: PlayerTuning = DEFAULT_TUNING,
+    sampleHeight?: (x: number, z: number) => number,
+  ): void {
     if (!this.active) return;
     const translation = this.placed ?? this.body.translation();
     this.placed = null;
     const inWater = waterY !== null && translation.y < waterY + 0.35;
     this.swimming = inWater;
-    const speed = (control.sprint && !inWater ? PHYSICS.sprintSpeed : inWater ? PHYSICS.swimSpeed : PHYSICS.walkSpeed);
+    const speed =
+      control.sprint && !inWater
+        ? PHYSICS.sprintSpeed * tuning.sprintSpeedMult
+        : inWater
+          ? PHYSICS.swimSpeed
+          : PHYSICS.walkSpeed * tuning.walkSpeedMult;
     const sin = Math.sin(yaw);
     const cos = Math.cos(yaw);
     let wishX = sin * control.forward + cos * control.strafe;
@@ -92,8 +126,8 @@ export class PlayerController {
       else if (control.sprint) this.verticalVelocity = -2.4;
       else this.verticalVelocity += (waterY - translation.y) * 2.5 * dt;
     } else {
-      this.verticalVelocity -= PHYSICS.gravity * dt;
-      if (this.grounded && control.jump) this.verticalVelocity = PHYSICS.jumpSpeed;
+      this.verticalVelocity -= PHYSICS.gravity * tuning.gravityMult * dt;
+      if (this.grounded && control.jump) this.verticalVelocity = PHYSICS.jumpSpeed * tuning.jumpMult;
     }
     this.controller.computeColliderMovement(
       this.collider,
@@ -102,29 +136,23 @@ export class PlayerController {
       PLAYER_FILTER,
     );
     const movement = this.controller.computedMovement();
-    const mx = movement.x;
-    const my = movement.y;
-    const mz = movement.z;
-    const next = { x: translation.x + mx, y: translation.y + my, z: translation.z + mz };
+    const next = { x: translation.x + movement.x, y: translation.y + movement.y, z: translation.z + movement.z };
+    if (!inWater && sampleHeight) {
+      const minY = sampleHeight(next.x, next.z) + PHYSICS.playerHalfHeight + PHYSICS.playerRadius + 0.04;
+      if (next.y < minY) {
+        next.y = minY;
+        this.verticalVelocity = Math.max(0, this.verticalVelocity);
+        this.grounded = true;
+      }
+    }
     this.body.setNextKinematicTranslation(next);
-    this.grounded = this.controller.computedGrounded() && !inWater;
+    this.grounded = (this.controller.computedGrounded() || this.grounded) && !inWater;
     if (this.grounded && this.verticalVelocity < 0) this.verticalVelocity = -1.2;
     if (!this.grounded) this.fallSpeed = Math.min(this.fallSpeed, this.verticalVelocity);
     this.group.position.set(next.x, next.y, next.z);
     if (length > 0.1) this.group.rotation.y = Math.atan2(wishX, wishZ);
-    const bob = this.grounded ? Math.sin(performance.now() * 0.01) * Math.min(length, 1) * 0.06 : 0;
-    this.group.position.y += bob;
-  }
-
-  private characterMesh(): THREE.Group {
-    const root = new THREE.Group();
-    const cloth = new THREE.MeshStandardMaterial({ color: "#1f4b82", roughness: 0.7 });
-    const skin = new THREE.MeshStandardMaterial({ color: "#e2b496", roughness: 0.65 });
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.55, 4, 8), cloth);
-    torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), skin);
-    head.position.y = 0.62;
-    root.add(torso, head);
-    return root;
+    if (this.punchTimer > 0) this.punchTimer = Math.max(0, this.punchTimer - dt);
+    const moveSpeed = length > 0.05 ? speed * Math.min(1, length) : 0;
+    this.figure.animate(dt, moveSpeed, this.punchTimer / 0.28, inWater);
   }
 }

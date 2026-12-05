@@ -12,11 +12,20 @@ export interface VehiclePose {
   nose: THREE.Vector3;
 }
 
+export interface VehicleTuning {
+  accelMult: number;
+  topSpeedMult: number;
+  gripMult: number;
+  steerMult: number;
+  arcade: boolean;
+}
+
 export interface VehicleContext {
   waterAt(x: number, z: number): number | null;
   sampleHeight(x: number, z: number): number;
   nearBusStop(x: number, z: number): boolean;
   rails: RailSpline[];
+  tuning?: VehicleTuning;
 }
 
 export interface VehicleHandle {

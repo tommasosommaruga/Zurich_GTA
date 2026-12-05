@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import type * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import type { ControlState } from "../engine/Input";
 import { carGroundClearance, createCar } from "../vehicles/CarController";
@@ -26,8 +26,6 @@ export interface PoliceTick {
 
 interface Unit {
   vehicle: VehicleHandle;
-  red: THREE.MeshStandardMaterial;
-  blue: THREE.MeshStandardMaterial;
   stuck: number;
   ramCooldown: number;
 }
@@ -95,8 +93,10 @@ export class PoliceSystem {
     block: Block,
     ground: (x: number, z: number) => number,
     ctx: VehicleContext,
+    enabled = true,
+    aggression = 1,
   ): PoliceTick {
-    if (wanted < 1) {
+    if (!enabled || wanted < 1) {
       this.dismiss();
       return { damage: 0, busted: false, loseStar: false };
     }
@@ -115,10 +115,8 @@ export class PoliceSystem {
       nearest = Math.min(nearest, distance);
       const target = Math.atan2(dx, -dz);
       const strafe = chaseSteer(pose.heading, target);
-      const forward = Math.abs(strafe) > 0.85 ? 0.45 : distance < 5 ? 0.35 : 1;
-      unit.vehicle.update(dt, drive(forward, strafe, false), ctx);
-      unit.red.emissiveIntensity = Math.sin(performance.now() / 80) > 0 ? 3 : 0.15;
-      unit.blue.emissiveIntensity = Math.sin(performance.now() / 80) > 0 ? 0.15 : 3;
+      const throttle = Math.min(1.4, (Math.abs(strafe) > 0.85 ? 0.5 : distance < 5 ? 0.4 : 1) * aggression);
+      unit.vehicle.update(dt, drive(throttle, strafe, false), ctx);
       if (Math.abs(pose.speed) < 0.35) unit.stuck += dt;
       else unit.stuck = 0;
       if (unit.stuck > STUCK_SECONDS) {
@@ -127,12 +125,12 @@ export class PoliceSystem {
       }
       unit.ramCooldown = Math.max(0, unit.ramCooldown - dt);
       if (distance < RAM_DISTANCE_M && Math.abs(pose.speed) > RAM_SPEED && unit.ramCooldown === 0) {
-        damage += RAM_DAMAGE;
+        damage += RAM_DAMAGE * aggression;
         unit.ramCooldown = RAM_COOLDOWN_S;
       }
     }
     const close = nearest < BUST_DISTANCE_M && speed < BUST_SPEED;
-    this.bustTime = close ? this.bustTime + dt : 0;
+    this.bustTime = close ? this.bustTime + dt * aggression : 0;
     const far = nearest > ESCAPE_DISTANCE_M;
     this.escapeTime = far ? this.escapeTime + dt : 0;
     const loseStar = this.escapeTime >= ESCAPE_SECONDS;
@@ -161,28 +159,13 @@ export class PoliceSystem {
       spot.z,
       heading,
       {
-      color: "#f4f7fb",
-      accent: "#1d4e89",
-    });
+        color: "#f4f7fb",
+        accent: "#15468a",
+        isPolice: true,
+      },
+    );
     this.serial += 1;
-    const red = lamp("#ff2d2d", -0.28);
-    const blue = lamp("#2f6bff", 0.28);
-    vehicle.group.add(red.mesh, blue.mesh);
-    this.units.push({ vehicle, red: red.material, blue: blue.material, stuck: 0, ramCooldown: 0 });
+    this.units.push({ vehicle, stuck: 0, ramCooldown: 0 });
     return true;
   }
-}
-
-function lamp(
-  color: string,
-  x: number,
-): { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial } {
-  const material = new THREE.MeshStandardMaterial({
-    color,
-    emissive: color,
-    emissiveIntensity: 2,
-  });
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.34), material);
-  mesh.position.set(x, 0.62, -0.15);
-  return { mesh, material };
 }

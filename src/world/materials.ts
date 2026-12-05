@@ -112,6 +112,21 @@ function roofTexture(color: string, line: string): THREE.CanvasTexture {
   });
 }
 
+function asphaltTexture(): THREE.CanvasTexture {
+  return canvasTexture((ctx, size) => {
+    ctx.fillStyle = "#d8dce0";
+    ctx.fillRect(0, 0, size, size);
+    // Subtle mineral aggregate so vertex-colored asphalt & cobble read crisply up close.
+    for (let i = 0; i < 650; i += 1) {
+      const x = (i * 73) % size;
+      const y = (i * 137 + Math.floor(i / 7) * 19) % size;
+      const shade = i % 3 === 0 ? "rgba(255,255,255,0.16)" : "rgba(20,24,28,0.18)";
+      ctx.fillStyle = shade;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }, 128);
+}
+
 export interface CityMaterials {
   facades: Record<FacadeKind, THREE.MeshStandardMaterial>;
   roofs: Record<FacadeKind, THREE.MeshStandardMaterial>;
@@ -185,32 +200,45 @@ export function createCityMaterials(): CityMaterials {
     depthWrite: true,
     uniforms: {
       uTime: { value: 0 },
-      uShallow: { value: new THREE.Color("#2f8fb3") },
-      uDeep: { value: new THREE.Color("#0c3c52") },
+      uShallow: { value: new THREE.Color("#2f96b8") },
+      uDeep: { value: new THREE.Color("#0a364d") },
+      uSpec: { value: new THREE.Color("#d9f4ff") },
     },
     vertexShader: `
       uniform float uTime;
       varying float vWave;
+      varying vec3 vWorldPos;
       void main() {
         vec3 displaced = position;
-        float wave = sin(position.x * 0.12 + uTime * 1.4) * 0.07
-          + cos(position.z * 0.09 + uTime) * 0.05;
+        float wave = sin(position.x * 0.14 + uTime * 1.45) * 0.06
+          + cos(position.z * 0.11 + uTime * 1.05) * 0.05;
         displaced.y += wave;
         vWave = wave;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+        vec4 wp = modelMatrix * vec4(displaced, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       uniform vec3 uShallow;
       uniform vec3 uDeep;
+      uniform vec3 uSpec;
+      uniform float uTime;
       varying float vWave;
+      varying vec3 vWorldPos;
       void main() {
-        float fres = clamp(vWave * 6.0 + 0.45, 0.0, 1.0);
+        float ripple = sin(vWorldPos.x * 0.65 + uTime * 2.1) * cos(vWorldPos.z * 0.55 - uTime * 1.6);
+        float fres = clamp(vWave * 6.0 + 0.46 + ripple * 0.08, 0.0, 1.0);
         vec3 color = mix(uDeep, uShallow, fres);
-        gl_FragColor = vec4(color, 0.86);
+        float glint = smoothstep(0.82, 0.98, ripple * 0.5 + 0.5 + vWave * 2.0);
+        color = mix(color, uSpec, glint * 0.28);
+        gl_FragColor = vec4(color, 0.88);
       }
     `,
   });
+
+  const roadTex = asphaltTexture();
+  roadTex.repeat.set(4, 4);
 
   return {
     facades,
@@ -221,12 +249,13 @@ export function createCityMaterials(): CityMaterials {
       metalness: 0,
     }),
     road: new THREE.MeshStandardMaterial({
+      map: roadTex,
       vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.02,
+      roughness: 0.88,
+      metalness: 0.04,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
     rail: new THREE.MeshStandardMaterial({ color: "#8d949c", roughness: 0.45, metalness: 0.6 }),
     water,

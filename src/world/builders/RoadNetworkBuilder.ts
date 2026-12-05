@@ -8,6 +8,8 @@ interface XYZ {
   z: number;
 }
 
+export type GroundSampler = (x: number, z: number) => number;
+
 const ASPHALT: Record<RoadKind, THREE.Color> = {
   motorway: new THREE.Color("#3a3e44"),
   primary: new THREE.Color("#4a4f55"),
@@ -21,6 +23,10 @@ const ASPHALT: Record<RoadKind, THREE.Color> = {
 
 const SIDEWALK = new THREE.Color("#b7b1a6");
 const MARKING = new THREE.Color("#ffffff");
+const ROAD_LIFT_M = 0.14;
+const RAIL_LIFT_M = 0.18;
+/** Max segment length before subdividing so road quads hug the terrain grid with no gaps. */
+const MAX_SUBDIV_SPAN_M = 3.5;
 /** Sharp enough to be a junction rather than a bend in the carriageway. */
 const INTERSECTION_TURN = 0.75;
 /** Primary and motorway keep a crossing on this stride, plus every junction. */
@@ -33,12 +39,6 @@ const URBAN_ZEBRA_MIN_SPAN = 2.3;
 const SERVICE_ZEBRA_MIN_SPAN = 12;
 const SERVICE_ZEBRA_SPACING = 28;
 
-/**
- * Path, footway, and track never arrive here. Tram and rail stay unmarked.
- * Arterial roads keep their existing cadence. Urban streets are marked at junctions
- * and occasionally along the block. Service gets a crossing only on a long piece,
- * so short alleys are not striped. Bars stay thin rather than a solid band.
- */
 function shouldPaintZebra(
   kind: RoadKind,
   corner: boolean,
@@ -98,7 +98,31 @@ function mix(a: XYZ, b: XYZ, t: number): XYZ {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
 }
 
-function offsets(points: XYZ[], half: number): { left: XYZ[]; right: XYZ[] } {
+/** Subdivides long polyline segments so the road surface continuously matches the terrain grid. */
+function subdividePoints(points: XYZ[], maxSpan: number): XYZ[] {
+  if (points.length < 2) return points;
+  const out: XYZ[] = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (!a || !b) continue;
+    if (i === 0) out.push(a);
+    const span = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(1, Math.ceil(span / maxSpan));
+    for (let s = 1; s <= steps; s += 1) {
+      out.push(mix(a, b, s / steps));
+    }
+  }
+  return out;
+}
+
+function offsets(
+  points: XYZ[],
+  half: number,
+  lift: number,
+  ground?: GroundSampler,
+  isBridge = false,
+): { left: XYZ[]; right: XYZ[] } {
   const left: XYZ[] = [];
   const right: XYZ[] = [];
   for (let i = 0; i < points.length; i += 1) {
@@ -111,9 +135,33 @@ function offsets(points: XYZ[], half: number): { left: XYZ[]; right: XYZ[] } {
     const length = Math.hypot(dx, dz) || 1;
     dx /= length;
     dz /= length;
-    const y = current.y + 0.06;
-    left.push({ x: current.x - dz * half, y, z: current.z + dx * half });
-    right.push({ x: current.x + dz * half, y, z: current.z - dx * half });
+
+    const lx = current.x - dz * half;
+    const lz = current.z + dx * half;
+    const rx = current.x + dz * half;
+    const rz = current.z - dx * half;
+
+    let ly: number;
+    let ry: number;
+    if (ground) {
+      const gl = ground(lx, lz);
+      const gr = ground(rx, rz);
+      const gc = ground(current.x, current.z);
+      if (isBridge) {
+        const deckY = Math.max(current.y, gc) + lift;
+        ly = Math.max(deckY, gl + lift);
+        ry = Math.max(deckY, gr + lift);
+      } else {
+        // Match terrain height at both edges & center so terrain triangles never poke through the road.
+        ly = Math.max(gl, gc) + lift;
+        ry = Math.max(gr, gc) + lift;
+      }
+    } else {
+      ly = current.y + lift;
+      ry = current.y + lift;
+    }
+    left.push({ x: lx, y: ly, z: lz });
+    right.push({ x: rx, y: ry, z: rz });
   }
   return { left, right };
 }
@@ -128,7 +176,6 @@ function raised(point: XYZ, dy: number): XYZ {
   return { x: point.x, y: point.y + dy, z: point.z };
 }
 
-/** Heading change at a vertex. Large values are corners and junctions, not a gentle curve. */
 function turnRadians(points: XYZ[], index: number): number {
   const previous = points[index - 1];
   const current = points[index];
@@ -144,11 +191,6 @@ function turnRadians(points: XYZ[], index: number): number {
   return Math.acos(Math.min(1, Math.max(-1, dot)));
 }
 
-/**
- * A short zebra: a handful of white bars across the carriageway, centered on this
- * segment. The bars sit a few centimetres above the asphalt so they do not replace
- * the road surface or its collision. A short piece keeps two narrower bars.
- */
 function zebraStripes(
   positions: number[],
   colors: number[],
@@ -175,10 +217,10 @@ function zebraStripes(
   for (let stripeIndex = 0; stripeIndex < count; stripeIndex += 1) {
     const t0 = along / span;
     const t1 = (along + stripe) / span;
-    const leftStart = raised(mix(l0, l1, t0), 0.08);
-    const leftEnd = raised(mix(l0, l1, t1), 0.08);
-    const rightStart = raised(mix(r0, r1, t0), 0.08);
-    const rightEnd = raised(mix(r0, r1, t1), 0.08);
+    const leftStart = raised(mix(l0, l1, t0), 0.05);
+    const leftEnd = raised(mix(l0, l1, t1), 0.05);
+    const rightStart = raised(mix(r0, r1, t0), 0.05);
+    const rightEnd = raised(mix(r0, r1, t1), 0.05);
     band(
       positions,
       colors,
@@ -198,7 +240,7 @@ export interface BuiltRoads {
   bridgeBoxes: OrientedBox[];
 }
 
-export function buildRoads(roads: BakedRoad[]): BuiltRoads {
+export function buildRoads(roads: BakedRoad[], ground?: GroundSampler): BuiltRoads {
   const positions: number[] = [];
   const colors: number[] = [];
   const normals: number[] = [];
@@ -206,7 +248,14 @@ export function buildRoads(roads: BakedRoad[]): BuiltRoads {
   for (const road of roads) {
     if (road.points.length < 2) continue;
     const half = road.width / 2;
-    const { left, right } = offsets(road.points, half);
+    const dense = road.bridge ? road.points : subdividePoints(road.points, MAX_SUBDIV_SPAN_M);
+    const tierLift =
+      road.kind === "motorway" || road.kind === "primary"
+        ? ROAD_LIFT_M + 0.03
+        : road.kind === "secondary"
+          ? ROAD_LIFT_M + 0.015
+          : ROAD_LIFT_M;
+    const { left, right } = offsets(dense, half, tierLift, ground, road.bridge);
     const asphalt = ASPHALT[road.kind];
     const cobble = road.kind === "cobble";
     let sinceZebra = 0;
@@ -235,31 +284,38 @@ export function buildRoads(roads: BakedRoad[]): BuiltRoads {
       }
       const span = Math.hypot(l1.x - l0.x, l1.z - l0.z);
       sinceZebra += span;
-      const corner = turnRadians(road.points, i) > INTERSECTION_TURN;
+      const corner = turnRadians(dense, i) > INTERSECTION_TURN;
       if (shouldPaintZebra(road.kind, corner, i, sinceZebra, span)) {
         zebraStripes(positions, colors, normals, l0, l1, r0, r1);
         sinceZebra = 0;
       }
       if (road.bridge) {
-        const a = road.points[i];
-        const b = road.points[i + 1];
+        const a = dense[i];
+        const b = dense[i + 1];
         if (!a || !b) continue;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const length = Math.hypot(dx, dz);
-        const rotation = yawQuaternion(dx, dz);
-        bridgeBoxes.push({
-          hx: road.width / 2,
-          hy: 0.35,
-          hz: Math.max(0.5, length / 2),
-          x: (a.x + b.x) / 2,
-          y: (a.y + b.y) / 2 - 0.2,
-          z: (a.z + b.z) / 2,
-          ...rotation,
-        });
-        const railY = { ...l0, y: l0.y + 0.9 };
-        const railY2 = { ...l1, y: l1.y + 0.9 };
-        band(positions, colors, normals, l0, l1, railY, railY2, new THREE.Color("#d9d4cc"));
+        const midX = (a.x + b.x) / 2;
+        const midZ = (a.z + b.z) / 2;
+        const deckY = (l0.y + l1.y + r0.y + r1.y) / 4;
+        const groundHere = ground ? ground(midX, midZ) : deckY;
+        // Only build elevated bridge deck colliders and guardrails on true elevated spans (e.g. over the Limmat).
+        if (deckY > groundHere + 2.0) {
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const length = Math.hypot(dx, dz);
+          const rotation = yawQuaternion(dx, dz);
+          bridgeBoxes.push({
+            hx: road.width / 2,
+            hy: 0.35,
+            hz: Math.max(0.5, length / 2),
+            x: midX,
+            y: deckY - 0.35,
+            z: midZ,
+            ...rotation,
+          });
+          const railColor = new THREE.Color("#d9d4cc");
+          band(positions, colors, normals, l0, l1, raised(l0, 0.75), raised(l1, 0.75), railColor);
+          band(positions, colors, normals, r0, r1, raised(r0, 0.75), raised(r1, 0.75), railColor);
+        }
       }
     }
   }
@@ -271,7 +327,7 @@ export function buildRoads(roads: BakedRoad[]): BuiltRoads {
   return { geometry, bridgeBoxes };
 }
 
-export function buildRails(rails: BakedRail[]): THREE.BufferGeometry {
+export function buildRails(rails: BakedRail[], ground?: GroundSampler): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
   const normals: number[] = [];
@@ -280,10 +336,8 @@ export function buildRails(rails: BakedRail[]): THREE.BufferGeometry {
   for (const rail of rails) {
     if (rail.points.length < 2) continue;
     const gauge = rail.kind === "tram" ? 0.5 : 0.75;
-    const { left, right } = offsets(
-      rail.points.map((point) => ({ ...point, y: point.y + 0.12 })),
-      gauge,
-    );
+    const dense = subdividePoints(rail.points, MAX_SUBDIV_SPAN_M);
+    const { left, right } = offsets(dense, gauge, RAIL_LIFT_M, ground, false);
     for (let i = 0; i < left.length - 1; i += 1) {
       const l0 = left[i];
       const l1 = left[i + 1];
@@ -293,7 +347,16 @@ export function buildRails(rails: BakedRail[]): THREE.BufferGeometry {
       band(positions, colors, normals, l0, l1, mix(l0, r0, 0.08), mix(l1, r1, 0.08), steel);
       band(positions, colors, normals, mix(l0, r0, 0.92), mix(l1, r1, 0.92), r0, r1, steel);
       if (i % 2 === 0) {
-        band(positions, colors, normals, mix(l0, r0, 0.15), mix(l1, r1, 0.15), mix(l0, r0, 0.85), mix(l1, r1, 0.85), sleeper);
+        band(
+          positions,
+          colors,
+          normals,
+          mix(l0, r0, 0.15),
+          mix(l1, r1, 0.15),
+          mix(l0, r0, 0.85),
+          mix(l1, r1, 0.85),
+          sleeper,
+        );
       }
     }
   }

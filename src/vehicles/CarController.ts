@@ -46,12 +46,13 @@ export function createCar(
   y: number,
   z: number,
   heading: number,
-  paint?: { color: string; accent: string },
+  paint?: { color: string; accent: string; isPolice?: boolean },
 ): VehicleHandle {
   const spec = carSpec(index);
   if (paint) {
     spec.color = paint.color;
     spec.accent = paint.accent;
+    spec.isPolice = paint.isPolice;
   }
   return createRaycastVehicle(world, scene, spec, x, y, z, heading);
 }

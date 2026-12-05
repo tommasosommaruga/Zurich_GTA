@@ -104,20 +104,21 @@ export class VehicleSystem {
   }
 
   spawnNear(
-    kind: "car" | "bus" | "boat" | "plane",
+    kind: "car" | "police" | "bus" | "boat" | "plane" | "train",
     x: number,
     z: number,
     heading: number,
     altitude: number,
     onWater: boolean,
     ground: (x: number, z: number) => number,
+    rails: RailSpline[] = [],
   ): void {
     const index = this.vehicles.length + 1;
     const floor = ground(x, z);
     const flying = altitude > floor + 4;
     const y = flying
       ? altitude
-      : kind === "car"
+      : kind === "car" || kind === "police"
         ? floor + carGroundClearance()
         : kind === "bus"
           ? floor + busGroundClearance()
@@ -128,6 +129,15 @@ export class VehicleSystem {
       case "car":
         this.vehicles.push(createCar(this.world, this.scene, index, x, y, z, heading));
         return;
+      case "police":
+        this.vehicles.push(
+          createCar(this.world, this.scene, index, x, y, z, heading, {
+            color: "#f4f7fb",
+            accent: "#15468a",
+            isPolice: true,
+          }),
+        );
+        return;
       case "bus":
         this.vehicles.push(createBus(this.world, this.scene, index, x, y, z, heading));
         return;
@@ -137,6 +147,19 @@ export class VehicleSystem {
       case "plane":
         this.vehicles.push(createPlane(this.world, this.scene, index, x, y, z, heading));
         return;
+      case "train": {
+        const train = createTrain(this.world, this.scene, rails, 0);
+        if (train) {
+          train.update(0.016, null, {
+            waterAt: () => null,
+            sampleHeight: ground,
+            nearBusStop: () => false,
+            rails,
+          });
+          this.vehicles.push(train);
+        }
+        return;
+      }
       default:
         assertNever(kind);
     }

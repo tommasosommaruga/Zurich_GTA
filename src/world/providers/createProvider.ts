@@ -35,7 +35,7 @@ export class ChunkWorldProvider implements WorldDataProvider {
 
   tilesetUrls(): string[] {
     if (this.kind === "live-swisstopo") {
-      return [SWISSTOPO_TILESETS.buildings, SWISSTOPO_TILESETS.vegetation, SWISSTOPO_TILESETS.structures];
+      return [SWISSTOPO_TILESETS.buildings];
     }
     if (this.kind === "external" && this.externalUrl) return [this.externalUrl];
     return [];

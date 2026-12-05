@@ -47,9 +47,10 @@ function tileLatLon(x: number, y: number, zoom: number): { lat: number; lon: num
 export async function loadSwissImage(
   material: THREE.MeshStandardMaterial,
   drape: DrapeRect,
-): Promise<boolean> {
+  applyImmediately = true,
+): Promise<THREE.CanvasTexture | null> {
   const zoom = IMAGERY.zoom;
-  if (drape.spanX <= 0 || drape.spanZ <= 0) return false;
+  if (drape.spanX <= 0 || drape.spanZ <= 0) return null;
   const corners = [
     unproject(drape.minX, drape.minZ, ORIGIN),
     unproject(drape.minX + drape.spanX, drape.minZ, ORIGIN),
@@ -62,7 +63,7 @@ export async function loadSwissImage(
   const minTileY = Math.floor(Math.min(...fracs.map((frac) => frac.y)));
   const maxTileY = Math.floor(Math.max(...fracs.map((frac) => frac.y)));
   const tileCount = (maxTileX - minTileX + 1) * (maxTileY - minTileY + 1);
-  if (tileCount > 64) return false;
+  if (tileCount > 64) return null;
 
   const northGeo = tileLatLon(minTileX, minTileY, zoom);
   const eastGeo = tileLatLon(minTileX + 1, minTileY, zoom);
@@ -72,13 +73,13 @@ export async function loadSwissImage(
   const south = project(southGeo.lat, southGeo.lon, ORIGIN);
   const metersPerPixelX = Math.abs(east.x - north.x) / 256;
   const metersPerPixelZ = Math.abs(south.z - north.z) / 256;
-  if (metersPerPixelX <= 0 || metersPerPixelZ <= 0) return false;
+  if (metersPerPixelX <= 0 || metersPerPixelZ <= 0) return null;
 
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(drape.spanX / metersPerPixelX));
   canvas.height = Math.max(1, Math.round(drape.spanZ / metersPerPixelZ));
   const ctx = canvas.getContext("2d");
-  if (!ctx) return false;
+  if (!ctx) return null;
 
   let painted = 0;
   const jobs: Array<Promise<void>> = [];
@@ -112,12 +113,14 @@ export async function loadSwissImage(
     }
   }
   await Promise.all(jobs);
-  if (painted < tileCount * 0.5) return false;
+  if (painted < tileCount * 0.5) return null;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
-  material.map = texture;
-  material.vertexColors = false;
-  material.needsUpdate = true;
-  return true;
+  if (applyImmediately) {
+    material.map = texture;
+    material.vertexColors = false;
+    material.needsUpdate = true;
+  }
+  return texture;
 }

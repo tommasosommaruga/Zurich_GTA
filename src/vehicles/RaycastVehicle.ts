@@ -1,5 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
+import { createVehicleChassisMesh, type PoliceLightbar } from "../assets/ModelLibrary";
 import { CHASSIS_FILTER, VEHICLE_WHEEL_FILTER } from "../physics/groups";
 import { headingFromTangent, quaternionFromHeading } from "./spline";
 import { rayReach, rideHeight, SUSPENSION_GRAVITY, type SuspensionGeometry } from "./suspension";
@@ -33,6 +34,7 @@ export interface RaycastSpec {
   relaxation: number;
   frictionSlip: number;
   sideFriction: number;
+  isPolice?: boolean;
 }
 
 export function suspensionOf(spec: RaycastSpec): SuspensionGeometry {
@@ -80,11 +82,22 @@ export function createRaycastVehicle(
   vehicle.indexUpAxis = 1;
   vehicle.setIndexForwardAxis = 2;
   const group = new THREE.Group();
-  group.add(chassisMesh(spec));
+  const builtChassis = createVehicleChassisMesh({
+    half: spec.half,
+    color: spec.color,
+    accent: spec.accent,
+    kind: spec.kind,
+    plate: spec.isPolice ? "ZH 117" : spec.kind === "bus" ? "ZH VBZ" : "ZH 420",
+    isPolice: spec.isPolice,
+  });
+  group.add(builtChassis.group);
+  const lightbar: PoliceLightbar | undefined = builtChassis.lightbar;
   const wheelPivots: THREE.Group[] = [];
   const wheelSpins: THREE.Group[] = [];
   const direction = new RAPIER.Vector3(0, -1, 0);
   const axle = new RAPIER.Vector3(-1, 0, 0);
+  const tireMat = new THREE.MeshStandardMaterial({ color: "#191c20", roughness: 0.78 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: "#c2c9d1", roughness: 0.32, metalness: 0.55 });
   spec.wheels.forEach((wheel, index) => {
     vehicle.addWheel(
       new RAPIER.Vector3(wheel.x, spec.hardpointY, wheel.z),
@@ -103,13 +116,18 @@ export function createRaycastVehicle(
     vehicle.setWheelSideFrictionStiffness(index, spec.sideFriction);
     const pivot = new THREE.Group();
     const spin = new THREE.Group();
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(wheel.radius, wheel.radius, 0.24, 12),
-      new THREE.MeshStandardMaterial({ color: "#1b1d20", roughness: 0.7 }),
+    const tire = new THREE.Mesh(
+      new THREE.CylinderGeometry(wheel.radius, wheel.radius, 0.25, 14),
+      tireMat,
     );
-    mesh.rotation.z = Math.PI / 2;
-    mesh.castShadow = true;
-    spin.add(mesh);
+    tire.rotation.z = Math.PI / 2;
+    tire.castShadow = true;
+    const rim = new THREE.Mesh(
+      new THREE.CylinderGeometry(wheel.radius * 0.58, wheel.radius * 0.58, 0.27, 10),
+      rimMat,
+    );
+    rim.rotation.z = Math.PI / 2;
+    spin.add(tire, rim);
     pivot.add(spin);
     group.add(pivot);
     wheelPivots.push(pivot);
@@ -132,20 +150,36 @@ export function createRaycastVehicle(
       const door = spec.half.x + 1.3;
       return { x: pose.x + side.x * door, y: pose.y, z: pose.z + side.z * door };
     },
-    update(dt, input, _ctx) {
-      const throttle = input?.forward ?? 0;
-      const targetSteer = (input?.strafe ?? 0) * spec.maxSteer;
-      steer = THREE.MathUtils.damp(steer, targetSteer, 8, dt);
-      const coasting = throttle === 0 ? spec.brakeForce * 0.15 : 0;
+    update(dt, input, ctx) {
+      const tuning = ctx.tuning;
+      const accelMult = tuning?.accelMult ?? 1;
+      const gripMult = tuning?.gripMult ?? 1;
+      const steerMult = tuning?.steerMult ?? 1;
+      const topSpeedMult = tuning?.topSpeedMult ?? 1;
+      const arcade = tuning?.arcade ?? true;
+      const maxSpeed = (spec.kind === "bus" ? 24 : 38) * topSpeedMult;
+      const currentSpeed = Math.abs(poseOf(body).speed);
+      const rawThrottle = input?.forward ?? 0;
+      const throttle = currentSpeed >= maxSpeed && rawThrottle > 0 ? 0 : rawThrottle;
+      const targetSteer = (input?.strafe ?? 0) * spec.maxSteer * steerMult;
+      steer = THREE.MathUtils.damp(steer, targetSteer, arcade ? 10 : 6, dt);
+      const coasting = throttle === 0 ? spec.brakeForce * (arcade ? 0.2 : 0.1) : 0;
       const braking = input ? (input.jump ? spec.brakeForce : coasting) : spec.brakeForce;
       const handbrake = Boolean(input?.jump);
+      const baseGrip = spec.frictionSlip * gripMult * (arcade ? 1.15 : 0.9);
+      const engine = spec.engineForce * accelMult;
       spec.wheels.forEach((wheel, index) => {
         vehicle.setWheelSteering(index, wheel.steer ? steer : 0);
-        vehicle.setWheelEngineForce(index, wheel.drive ? throttle * spec.engineForce * ENGINE_SIGN : 0);
+        vehicle.setWheelEngineForce(index, wheel.drive ? throttle * engine * ENGINE_SIGN : 0);
         vehicle.setWheelBrake(index, wheel.drive && handbrake ? spec.brakeForce : braking);
-        vehicle.setWheelFrictionSlip(index, handbrake && wheel.drive ? 0.45 : spec.frictionSlip);
+        vehicle.setWheelFrictionSlip(index, handbrake && wheel.drive ? 0.45 : baseGrip);
       });
       vehicle.updateVehicle(dt, undefined, VEHICLE_WHEEL_FILTER);
+      if (lightbar) {
+        const flash = Math.sin(performance.now() / 80) > 0;
+        lightbar.red.emissiveIntensity = flash ? 3.2 : 0.15;
+        lightbar.blue.emissiveIntensity = flash ? 0.15 : 3.2;
+      }
       let planted = 0;
       spec.wheels.forEach((_, index) => {
         if (vehicle.wheelIsInContact(index)) planted += 1;
@@ -154,7 +188,7 @@ export function createRaycastVehicle(
       // The ray is only restLength + radius long. Once the belly is under the
       // sampled road the cast starts inside the heightfield and never hits again.
       const translation = body.translation();
-      const ground = _ctx.sampleHeight(translation.x, translation.z);
+      const ground = ctx.sampleHeight(translation.x, translation.z);
       const ride = rideHeight(suspensionOf(spec));
       const belly = translation.y - spec.half.y;
       const dropped = planted < 2 && translation.y < ground + ride - 0.45;
@@ -206,44 +240,6 @@ export function createRaycastVehicle(
   };
   syncPose(body, group);
   return handle;
-}
-
-function chassisMesh(spec: RaycastSpec): THREE.Group {
-  const root = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.55, metalness: 0.15 });
-  const glass = new THREE.MeshStandardMaterial({ color: spec.accent, roughness: 0.15, metalness: 0.4 });
-  const hull = new THREE.Mesh(
-    new THREE.BoxGeometry(spec.half.x * 2, spec.half.y * 2, spec.half.z * 2),
-    paint,
-  );
-  hull.castShadow = true;
-  const cabin = new THREE.Mesh(
-    new THREE.BoxGeometry(spec.half.x * 1.7, spec.half.y * 0.8, spec.half.z * (spec.kind === "bus" ? 0.55 : 0.7)),
-    glass,
-  );
-  cabin.position.set(0, spec.half.y * 0.85, spec.kind === "bus" ? -spec.half.z * 0.35 : -spec.half.z * 0.15);
-  const plate = plateMesh(spec.kind === "bus" ? "ZH VBZ" : "ZH 420");
-  plate.position.set(0, -spec.half.y * 0.2, -spec.half.z - 0.02);
-  root.add(hull, cabin, plate);
-  return root;
-}
-
-function plateMesh(text: string): THREE.Mesh {
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 48;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.fillStyle = "#f4f4f4";
-    ctx.fillRect(0, 0, 128, 48);
-    ctx.fillStyle = "#b00000";
-    ctx.fillRect(0, 0, 18, 48);
-    ctx.fillStyle = "#111";
-    ctx.font = "bold 22px sans-serif";
-    ctx.fillText(text, 26, 32);
-  }
-  const material = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(canvas) });
-  return new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.26), material);
 }
 
 export function syncPose(body: RAPIER.RigidBody, group: THREE.Group): void {

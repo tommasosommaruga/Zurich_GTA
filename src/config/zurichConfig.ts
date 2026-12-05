@@ -131,4 +131,5 @@ export const PROVIDER_LABEL: Record<ProviderKind, string> = {
 export const STORAGE_KEYS = {
   provider: "zurich-gta-provider",
   externalUrl: "zurich-gta-external-url",
+  settings: "zurich-gta-settings-v1",
 } as const;

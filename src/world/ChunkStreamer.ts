@@ -35,6 +35,33 @@ export interface DrapeRect {
   spanZ: number;
 }
 
+/**
+ * Seam-preserving Laplacian smoothing for a chunk heightfield.
+ * Keeps border vertices fixed so neighboring chunks stay 100% seamless while removing
+ * abrupt meter-scale bumps that cause jumps when walking or driving.
+ */
+function smoothTerrainHeights(rows: number, cols: number, raw: number[], passes = 3): number[] {
+  let current = raw.slice();
+  let next = raw.slice();
+  for (let pass = 0; pass < passes; pass += 1) {
+    for (let iz = 1; iz < rows - 1; iz += 1) {
+      for (let ix = 1; ix < cols - 1; ix += 1) {
+        const i = iz * cols + ix;
+        const c = current[i] ?? 0;
+        const n = current[(iz - 1) * cols + ix] ?? c;
+        const s = current[(iz + 1) * cols + ix] ?? c;
+        const w = current[iz * cols + (ix - 1)] ?? c;
+        const e = current[iz * cols + (ix + 1)] ?? c;
+        next[i] = c * 0.4 + (n + s + w + e) * 0.15;
+      }
+    }
+    const swap = current;
+    current = next;
+    next = swap;
+  }
+  return current;
+}
+
 export class ChunkStreamer {
   private readonly loaded = new Map<string, LoadedChunk>();
   private readonly pending = new Set<string>();
@@ -147,10 +174,12 @@ export class ChunkStreamer {
     group.position.set(origin.x, 0, origin.z);
     const bodies: RAPIER.RigidBody[] = [];
 
+    const heights = smoothTerrainHeights(chunk.terrain.rows, chunk.terrain.cols, chunk.terrain.heights, 3);
+
     const terrainGeom = buildTerrainGeometry(
       chunk.terrain.rows,
       chunk.terrain.cols,
-      chunk.terrain.heights,
+      heights,
       size,
       origin.x,
       origin.z,
@@ -160,7 +189,7 @@ export class ChunkStreamer {
     terrain.receiveShadow = true;
     group.add(terrain);
 
-    const packed = packHeightfield(chunk.terrain.rows, chunk.terrain.cols, chunk.terrain.heights);
+    const packed = packHeightfield(chunk.terrain.rows, chunk.terrain.cols, heights);
     const fieldBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(origin.x + size / 2, 0, origin.z + size / 2),
     );
@@ -183,16 +212,22 @@ export class ChunkStreamer {
     );
     bodies.push(anchor);
 
-    const buildings = buildBuildings(chunk.buildings, this.materials);
+    const ground = (x: number, z: number) => {
+      const fx = (x / size) * (chunk.terrain.cols - 1);
+      const fz = (z / size) * (chunk.terrain.rows - 1);
+      return sampleRowMajor(chunk.terrain.rows, chunk.terrain.cols, heights, fx, fz);
+    };
+
+    const buildings = buildBuildings(chunk.buildings, this.materials, ground);
     buildings.group.visible = this.buildingsVisible;
     group.add(buildings.group);
-    const roads = buildRoads(chunk.roads);
+    const roads = buildRoads(chunk.roads, ground);
     if (roads.geometry.getAttribute("position").count > 0) {
       const mesh = new THREE.Mesh(roads.geometry, this.materials.road);
       mesh.receiveShadow = true;
       group.add(mesh);
     }
-    const rails = buildRails(chunk.rails);
+    const rails = buildRails(chunk.rails, ground);
     if (rails.getAttribute("position").count > 0) {
       group.add(new THREE.Mesh(rails, this.materials.rail));
     }
@@ -201,11 +236,6 @@ export class ChunkStreamer {
       const mesh = new THREE.Mesh(water, this.materials.water);
       group.add(mesh);
     }
-    const ground = (x: number, z: number) => {
-      const fx = (x / size) * (chunk.terrain.cols - 1);
-      const fz = (z / size) * (chunk.terrain.rows - 1);
-      return sampleRowMajor(chunk.terrain.rows, chunk.terrain.cols, chunk.terrain.heights, fx, fz);
-    };
     group.add(buildTreeMesh(chunk.trees, this.materials, ground));
 
     for (const hull of buildings.hulls) {
@@ -235,7 +265,7 @@ export class ChunkStreamer {
       bodies,
       rows: chunk.terrain.rows,
       cols: chunk.terrain.cols,
-      heights: chunk.terrain.heights,
+      heights,
       originX: origin.x,
       originZ: origin.z,
       buildings: buildings.group,

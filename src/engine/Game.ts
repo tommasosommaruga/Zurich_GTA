@@ -26,7 +26,7 @@ import { buildSplines, type RailSpline } from "../vehicles/spline";
 import type { VehicleContext, VehicleHandle, VehicleTuning } from "../vehicles/types";
 import { VehicleSystem } from "../vehicles/VehicleSystem";
 import { ChunkStreamer, type DrapeRect } from "../world/ChunkStreamer";
-import { playableDrapeRect, loadSwissImage } from "../world/ImageryDrape";
+import { playableDrapeRect } from "../world/ImageryDrape";
 import { InteractivePropManager } from "../world/InteractivePropManager";
 import { createCityMaterials, type CityMaterials } from "../world/materials";
 import { createProvider } from "../world/providers/createProvider";
@@ -89,7 +89,6 @@ export class Game {
   private water: WaterFile = { polygons: [] };
   private drape!: DrapeRect;
   private materials!: CityMaterials;
-  private aerialTexture: THREE.CanvasTexture | null = null;
   private splines: RailSpline[] = [];
   private started = false;
   private help = false;
@@ -202,6 +201,12 @@ export class Game {
     );
     this.props = new InteractivePropManager(this.scene, this.world);
     this.destruction = new DestructionSystem();
+    // Live photoreal tiles cannot be torn down — reveal baked buildings so blasts are visible.
+    this.destruction.onRevealDestructibles = () => {
+      this.streamer?.setBuildingsVisible(true);
+      this.live?.setVisible(false);
+      this.flash("CITY DESTRUCTION MODE");
+    };
     this.weapons = new WeaponSystem(this.uiRoot, this.scene, this.destruction);
     this.streamer = new ChunkStreamer(
       this.provider,
@@ -242,10 +247,7 @@ export class Game {
       missionRoute(this.roads, this.stand, this.block, 4, 42),
     );
     this.attachTiles();
-    void loadSwissImage(materials.terrain, this.drape, s.aerialDrape).then((tex) => {
-      this.aerialTexture = tex;
-      this.applyAerialDrape(this.store.get().aerialDrape);
-    });
+    this.streamer.setAerialDrape(s.aerialDrape);
 
     this.renderer.setAnimationLoop((now: number) => this.frame(now));
     if (import.meta.env.DEV) {
@@ -371,15 +373,7 @@ export class Game {
   }
 
   private applyAerialDrape(enabled: boolean): void {
-    if (!this.materials) return;
-    if (enabled && this.aerialTexture) {
-      this.materials.terrain.map = this.aerialTexture;
-      this.materials.terrain.vertexColors = false;
-    } else {
-      this.materials.terrain.map = null;
-      this.materials.terrain.vertexColors = true;
-    }
-    this.materials.terrain.needsUpdate = true;
+    this.streamer?.setAerialDrape(enabled);
   }
 
   private applyShadowQuality(quality: ShadowQuality): void {

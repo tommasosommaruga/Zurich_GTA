@@ -143,7 +143,7 @@ const BLAST_RADIUS: Record<Exclude<BlastTier, "none">, number> = {
   rocket: 28,
   bomb_he: 28,
   cluster: 18,
-  nuke: 220,
+  nuke: 320,
 };
 
 export function weaponById(id: WeaponId): WeaponDef {

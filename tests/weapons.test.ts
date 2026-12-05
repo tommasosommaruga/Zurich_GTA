@@ -22,7 +22,7 @@ describe("weapon catalog", () => {
   });
 
   it("gives nuke a district blast and grenades no building flatten", () => {
-    expect(blastRadius("nuke")).toBe(220);
+    expect(blastRadius("nuke")).toBe(320);
     expect(blastRadius("bomb_he")).toBe(28);
     expect(blastRadius("grenade")).toBe(8);
     expect(weaponById("grenade").flattensBuildings).toBe(false);

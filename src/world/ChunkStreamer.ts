@@ -8,6 +8,7 @@ import { buildRails, buildRoads } from "./builders/RoadNetworkBuilder";
 import { buildTerrainGeometry, buildTreeMesh, buildWaterMesh } from "./builders/WaterAndTerrainBuilder";
 import { packHeightfield, sampleRowMajor } from "./geo/heightfield";
 import { chunkKey, chunkOf, chunkOrigin } from "./geo/projection";
+import { loadChunkSwissImage } from "./ImageryDrape";
 import type { CityMaterials } from "./materials";
 import type { WorldDataProvider } from "./providers/WorldDataProvider";
 import type { BakedChunk, WorldManifest } from "./types";
@@ -27,6 +28,7 @@ interface LoadedChunk {
   originX: number;
   originZ: number;
   buildings: THREE.Object3D;
+  terrainMaterial: THREE.MeshStandardMaterial;
 }
 
 export interface DrapeRect {
@@ -66,7 +68,10 @@ function smoothTerrainHeights(rows: number, cols: number, raw: number[], passes 
 export class ChunkStreamer {
   private readonly loaded = new Map<string, LoadedChunk>();
   private readonly pending = new Set<string>();
+  private readonly aerialCache = new Map<string, THREE.CanvasTexture>();
+  private readonly aerialPending = new Set<string>();
   private buildingsVisible = true;
+  private aerialDrape = true;
   private playMinCx = Number.NEGATIVE_INFINITY;
   private playMaxCx = Number.POSITIVE_INFINITY;
   private playMinCz = Number.NEGATIVE_INFINITY;
@@ -79,7 +84,7 @@ export class ChunkStreamer {
     private readonly materials: CityMaterials,
     private readonly manifest: WorldManifest,
     private readonly hooks: ChunkHooks,
-    private readonly drape: DrapeRect,
+    _drape: DrapeRect,
     private readonly destruction: DestructionSystem | null = null,
   ) {}
 
@@ -97,6 +102,27 @@ export class ChunkStreamer {
   setBuildingsVisible(visible: boolean): void {
     this.buildingsVisible = visible;
     for (const chunk of this.loaded.values()) chunk.buildings.visible = visible;
+  }
+
+  setAerialDrape(enabled: boolean): void {
+    this.aerialDrape = enabled;
+    const size = this.manifest.chunkSizeM || CHUNK_SIZE_M;
+    for (const chunk of this.loaded.values()) {
+      if (enabled) {
+        const cached = this.aerialCache.get(chunk.key);
+        if (cached) {
+          chunk.terrainMaterial.map = cached;
+          chunk.terrainMaterial.vertexColors = false;
+          chunk.terrainMaterial.needsUpdate = true;
+        } else {
+          this.loadChunkAerial(chunk.key, chunk.originX, chunk.originZ, size);
+        }
+      } else {
+        chunk.terrainMaterial.map = this.materials.terrain.map;
+        chunk.terrainMaterial.vertexColors = true;
+        chunk.terrainMaterial.needsUpdate = true;
+      }
+    }
   }
 
   update(x: number, z: number, radius: number, keep: Array<{ x: number; z: number }> = []): void {
@@ -185,9 +211,16 @@ export class ChunkStreamer {
       size,
       origin.x,
       origin.z,
-      this.drape,
+      null,
     );
-    const terrain = new THREE.Mesh(terrainGeom, this.materials.terrain);
+    const cachedAerial = this.aerialDrape ? this.aerialCache.get(key) ?? null : null;
+    const terrainMaterial = new THREE.MeshStandardMaterial({
+      map: cachedAerial ?? this.materials.terrain.map,
+      vertexColors: !cachedAerial,
+      roughness: 0.96,
+      metalness: 0,
+    });
+    const terrain = new THREE.Mesh(terrainGeom, terrainMaterial);
     terrain.receiveShadow = true;
     group.add(terrain);
 
@@ -254,12 +287,15 @@ export class ChunkStreamer {
         }
       }
       const buildingId = `${key}:${entry.index}`;
+      // Building meshes live in the chunk group (local space). Blasts use world space.
+      const worldX = origin.x + entry.x;
+      const worldZ = origin.z + entry.z;
       if (this.destruction) {
         this.destruction.registerBuilding({
           id: buildingId,
-          x: entry.x,
+          x: worldX,
           y: entry.y,
-          z: entry.z,
+          z: worldZ,
           remove: () => {
             entry.group.removeFromParent();
             entry.group.traverse((child: THREE.Object3D) => {
@@ -294,8 +330,41 @@ export class ChunkStreamer {
       originX: origin.x,
       originZ: origin.z,
       buildings: buildings.group,
+      terrainMaterial,
     });
+    if (this.aerialDrape && !cachedAerial) {
+      this.loadChunkAerial(key, origin.x, origin.z, size);
+    }
     this.hooks.onLoad(chunk, origin.x, origin.z);
+  }
+
+  private loadChunkAerial(key: string, originX: number, originZ: number, size: number): void {
+    if (this.aerialPending.has(key) || this.aerialCache.has(key)) return;
+    this.aerialPending.add(key);
+    void loadChunkSwissImage(originX, originZ, size)
+      .then((texture) => {
+        if (!texture) return;
+        this.aerialCache.set(key, texture);
+        // Cap cached aerial textures so GPU memory stays bounded during long roams.
+        if (this.aerialCache.size > 48) {
+          for (const [oldKey, oldTex] of this.aerialCache) {
+            if (!this.loaded.has(oldKey)) {
+              oldTex.dispose();
+              this.aerialCache.delete(oldKey);
+              break;
+            }
+          }
+        }
+        const chunk = this.loaded.get(key);
+        if (chunk && this.aerialDrape) {
+          chunk.terrainMaterial.map = texture;
+          chunk.terrainMaterial.vertexColors = false;
+          chunk.terrainMaterial.needsUpdate = true;
+        }
+      })
+      .finally(() => {
+        this.aerialPending.delete(key);
+      });
   }
 
   private unload(key: string, chunk: LoadedChunk): void {
@@ -306,6 +375,7 @@ export class ChunkStreamer {
       const mesh = child as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
     });
+    chunk.terrainMaterial.dispose();
     for (const body of chunk.bodies) this.world.removeRigidBody(body);
     this.loaded.delete(key);
   }

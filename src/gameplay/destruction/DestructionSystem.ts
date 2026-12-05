@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { blastRadius } from "../weapons/catalog";
 import type { BlastTier } from "../weapons/types";
+import { spawnBlastFx, tickBlastFx } from "./blastFx";
 import { createRubblePile } from "./rubble";
 
 export interface DestructibleBuilding {
@@ -32,6 +33,9 @@ export class DestructionSystem {
   private readonly buildings: DestructibleBuilding[] = [];
   private flashUntil = 0;
   private shake = 0;
+  /** Reveal baked city / hide live tiles so rubble is visible. */
+  onRevealDestructibles: (() => void) | null = null;
+  private revealed = false;
 
   registerBuilding(entry: DestructibleBuilding): void {
     if (this.destroyed.has(entry.id)) {
@@ -53,9 +57,18 @@ export class DestructionSystem {
     return this.destroyed.has(id);
   }
 
+  buildingCount(): number {
+    return this.buildings.length;
+  }
+
   tickFlash(dt: number): void {
     if (this.flashUntil <= 0) return;
     this.flashUntil = Math.max(0, this.flashUntil - dt);
+  }
+
+  tick(dt: number): void {
+    this.tickFlash(dt);
+    tickBlastFx(dt);
   }
 
   /** Seconds of white flash remaining (nuke). */
@@ -77,11 +90,23 @@ export class DestructionSystem {
     tier: BlastTier,
     scene: THREE.Scene,
   ): number {
-    if (!flattens(tier)) return 0;
+    if (tier === "none") return 0;
+    spawnBlastFx(scene, cx, cy, cz, tier);
+
+    if (!flattens(tier)) {
+      this.shake = Math.max(this.shake, 0.35);
+      return 0;
+    }
+
+    if (!this.revealed) {
+      this.revealed = true;
+      this.onRevealDestructibles?.();
+    }
+
     const radius = blastRadius(tier);
     if (radius <= 0) return 0;
     let count = 0;
-    const rubbleScale = tier === "nuke" ? 2.4 : tier === "cluster" ? 1.1 : 1.4;
+    const rubbleScale = tier === "nuke" ? 2.8 : tier === "cluster" ? 1.2 : 1.6;
     for (let i = this.buildings.length - 1; i >= 0; i -= 1) {
       const building = this.buildings[i];
       if (!building) continue;
@@ -93,10 +118,12 @@ export class DestructionSystem {
       count += 1;
     }
     if (tier === "nuke") {
-      this.flashUntil = 0.55;
-      this.shake = 2.8;
+      this.flashUntil = 0.7;
+      this.shake = 4.5;
     } else if (count > 0) {
-      this.shake = Math.max(this.shake, 0.6);
+      this.shake = Math.max(this.shake, 1.1);
+    } else {
+      this.shake = Math.max(this.shake, 0.5);
     }
     void cy;
     return count;

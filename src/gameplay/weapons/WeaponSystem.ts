@@ -32,6 +32,8 @@ interface LiveShot {
   vy: number;
   vz: number;
   life: number;
+  /** Seconds until forced detonation. null = no fuse (bullets / stickies). */
+  fuse: number | null;
   blast: BlastTier;
   sticky: boolean;
   armed: boolean;
@@ -91,7 +93,7 @@ export class WeaponSystem {
     groundAt: (x: number, z: number) => number = () => 0,
   ): void {
     this.cooldown = Math.max(0, this.cooldown - dt);
-    this.destruction.tickFlash(dt);
+    this.destruction.tick(dt);
     const flashLeft = this.destruction.flashRemaining();
     this.flash.style.opacity = flashLeft > 0 ? String(Math.min(1, flashLeft * 2)) : "0";
 
@@ -166,6 +168,7 @@ export class WeaponSystem {
         vy: dir.y * 420,
         vz: dir.z * 420,
         life: 0.45,
+        fuse: null,
         blast: "none",
         sticky: false,
         armed: false,
@@ -192,9 +195,10 @@ export class WeaponSystem {
     this.shots.push({
       mesh,
       vx: inherited.x + aim.dirX * throwBoost,
-      vy: inherited.y + (aim.inPlane ? 0 : aim.dirY * throwBoost + 2),
+      vy: inherited.y + (aim.inPlane ? -2 : aim.dirY * throwBoost + 4),
       vz: inherited.z + aim.dirZ * throwBoost,
-      life: 12,
+      life: 20,
+      fuse: blast === "nuke" ? 8 : 6,
       blast,
       sticky: false,
       armed: false,
@@ -212,17 +216,24 @@ export class WeaponSystem {
     const mesh = new THREE.Mesh(
       sticky
         ? new THREE.SphereGeometry(0.18, 8, 8)
-        : new THREE.CylinderGeometry(0.08, 0.12, 0.55, 6),
+        : new THREE.SphereGeometry(0.16, 8, 8),
       BOMB_MAT,
     );
-    mesh.position.set(aim.x + aim.dirX, aim.y + aim.dirY * 0.2, aim.z + aim.dirZ);
+    // Spawn clear of the player so ground checks do not instant-detonate.
+    mesh.position.set(
+      aim.x + aim.dirX * 1.1,
+      aim.y + Math.max(0.4, aim.dirY) * 0.5 + 0.35,
+      aim.z + aim.dirZ * 1.1,
+    );
     this.scene.add(mesh);
     this.shots.push({
       mesh,
       vx: aim.dirX * speed + aim.speedX * 0.2,
-      vy: aim.dirY * speed + 3 + aim.speedY * 0.2,
+      vy: aim.dirY * speed + 6 + aim.speedY * 0.2,
       vz: aim.dirZ * speed + aim.speedZ * 0.2,
-      life: sticky ? 20 : 6,
+      life: sticky ? 20 : 8,
+      // Grenades cook off in air; rockets wait for impact.
+      fuse: sticky ? null : blast === "grenade" ? 2.2 : null,
       blast,
       sticky,
       armed: sticky,
@@ -240,12 +251,21 @@ export class WeaponSystem {
   }
 
   private advanceShots(dt: number, groundAt: (x: number, z: number) => number): void {
-    const gravity = 18;
+    const gravity = 22;
     for (let i = this.shots.length - 1; i >= 0; i -= 1) {
       const shot = this.shots[i];
       if (!shot) continue;
       shot.life -= dt;
-      if (!shot.sticky || shot.vy !== 0 || shot.vx !== 0 || shot.vz !== 0) {
+      let fuseDone = false;
+      if (shot.fuse !== null) {
+        shot.fuse -= dt;
+        if (shot.fuse <= 0) {
+          shot.fuse = 0;
+          fuseDone = true;
+        }
+      }
+      const stuck = shot.sticky && shot.vx === 0 && shot.vy === 0 && shot.vz === 0;
+      if (!stuck) {
         shot.vy -= gravity * dt;
         shot.mesh.position.x += shot.vx * dt;
         shot.mesh.position.y += shot.vy * dt;
@@ -260,8 +280,9 @@ export class WeaponSystem {
         shot.mesh.position.y = floor;
         continue;
       }
-      const impact = grounded || shot.life <= 0;
+      const impact = grounded || shot.life <= 0 || fuseDone;
       if (impact && shot.blast !== "none") {
+        if (grounded) shot.mesh.position.y = floor;
         this.explode(shot);
         this.shots.splice(i, 1);
       } else if (impact || shot.life <= 0) {

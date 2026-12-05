@@ -1,10 +1,11 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import {
   DestructionSystem,
   inBlastRadius,
 } from "../src/gameplay/destruction/DestructionSystem";
+import { MAX_RUBBLE_CHUNKS, createRubblePile } from "../src/gameplay/destruction/rubble";
 import { blastRadius } from "../src/gameplay/weapons/catalog";
-import * as THREE from "three";
 
 describe("destruction blast", () => {
   it("includes targets inside nuke radius and excludes outside", () => {
@@ -30,5 +31,15 @@ describe("destruction blast", () => {
     const hit = system.applyBlast(-22, 6, 23, "nuke", scene);
     expect(hit).toBe(1);
     expect(removed).toBe(true);
+  });
+
+  it("keeps rubble on a single capped instanced mesh", () => {
+    const scene = new THREE.Scene();
+    for (let i = 0; i < 50; i += 1) createRubblePile(scene, i, 0, 0, 1);
+    const field = scene.getObjectByName("macerie-field");
+    expect(field).toBeInstanceOf(THREE.InstancedMesh);
+    const mesh = field as THREE.InstancedMesh;
+    expect(mesh.count).toBeLessThanOrEqual(MAX_RUBBLE_CHUNKS);
+    expect(mesh.castShadow).toBe(false);
   });
 });

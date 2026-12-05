@@ -106,7 +106,8 @@ export class DestructionSystem {
     const radius = blastRadius(tier);
     if (radius <= 0) return 0;
     let count = 0;
-    const rubbleScale = tier === "nuke" ? 2.8 : tier === "cluster" ? 1.2 : 1.6;
+    // Keep piles compact — cost is capped by the shared instanced rubble field.
+    const rubbleScale = tier === "nuke" ? 1.8 : tier === "cluster" ? 1.0 : 1.25;
     for (let i = this.buildings.length - 1; i >= 0; i -= 1) {
       const building = this.buildings[i];
       if (!building) continue;

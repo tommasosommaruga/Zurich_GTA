@@ -17,6 +17,7 @@ export interface HudState {
   speed: number;
   altitude: number;
   vehicle: string;
+  weapon: string;
   prompt: string;
   coords: string;
   place: string;
@@ -75,7 +76,9 @@ export class HudOverlay {
   private prevWanted = -1;
   private prevCash = "";
   private prevSpeed = "";
+  private prevWeapon = "";
   private prevPrompt = "";
+  private elWeapon: HTMLElement | null = null;
   private prevBanner = "";
   private prevPlace = "";
   private prevTiles = "";
@@ -93,9 +96,9 @@ export class HudOverlay {
         <button type="button" id="play">Enter the city</button>
         <ul>
           <li>WASD move · Shift sprint · Space jump / handbrake</li>
-          <li>Mouse look · F enter/exit vehicle · E interact · Q punch</li>
-          <li>R horn or flip · P open Modify-Everything Settings · C camera</li>
-          <li>/ spawn car, bus, boat, or plane in front of you</li>
+          <li>Mouse look · F enter/exit · E interact · Q punch · LMB fire/drop</li>
+          <li>Hold Tab weapon wheel · R horn/flip · P settings · C camera</li>
+          <li>/ spawn car, bus, boat, or plane · bombs &amp; nuke from plane or foot</li>
         </ul>
       </div>
       <canvas id="map" width="180" height="180"></canvas>
@@ -105,6 +108,7 @@ export class HudOverlay {
         <div id="cash"></div>
       </div>
       <div id="speed"></div>
+      <div id="weapon"></div>
       <div id="prompt"></div>
       <div id="banner"></div>
       <div id="place"></div>
@@ -289,6 +293,7 @@ export class HudOverlay {
     this.elWanted = this.mustEl("#wanted");
     this.elCash = this.mustEl("#cash");
     this.elSpeed = this.mustEl("#speed");
+    this.elWeapon = this.mustEl("#weapon");
     this.elPrompt = this.mustEl("#prompt");
     this.elBanner = this.mustEl("#banner");
     this.elPlace = this.mustEl("#place");
@@ -382,6 +387,11 @@ export class HudOverlay {
     if (this.prevSpeed !== speedText) {
       this.prevSpeed = speedText;
       this.elSpeed.textContent = speedText;
+    }
+    const weaponText = state.weapon ? `Weapon: ${state.weapon}` : "";
+    if (this.prevWeapon !== weaponText && this.elWeapon) {
+      this.prevWeapon = weaponText;
+      this.elWeapon.textContent = weaponText;
     }
     if (this.prevPrompt !== state.prompt) {
       this.prevPrompt = state.prompt;

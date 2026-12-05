@@ -164,10 +164,25 @@ export function createPlane(
     pose() {
       return poseOf(body);
     },
+    bombBay() {
+      const translation = body.translation();
+      const velocity = body.linvel();
+      const rotation = body.rotation();
+      const quaternion = new THREE.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w);
+      const down = new THREE.Vector3(0, -1, 0).applyQuaternion(quaternion);
+      return {
+        x: translation.x + down.x * 1.2,
+        y: translation.y + down.y * 1.2,
+        z: translation.z + down.z * 1.2,
+        vx: velocity.x,
+        vy: velocity.y,
+        vz: velocity.z,
+      };
+    },
     prompt() {
       return gearDown
-        ? "W thrust  S brake  A/D steer  mouse or arrows fly  G raise gear"
-        : "W thrust  mouse or arrows fly  G lower gear";
+        ? "W thrust  S brake  A/D steer  mouse or arrows fly  G raise gear  LMB bombs"
+        : "W thrust  mouse or arrows fly  G lower gear  LMB bombs";
     },
     resetUpright() {
       const translation = body.translation();

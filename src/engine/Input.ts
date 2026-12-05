@@ -6,6 +6,9 @@ export interface ControlState {
   action: boolean;
   enter: boolean;
   punch: boolean;
+  fire: boolean;
+  altFire: boolean;
+  weaponWheel: boolean;
   horn: boolean;
   gear: boolean;
   cameraToggle: boolean;
@@ -21,6 +24,13 @@ export interface ControlState {
   pointerLocked: boolean;
 }
 
+function isTextEntry(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (!(target instanceof HTMLInputElement)) return false;
+  const type = target.type.toLowerCase();
+  return type === "text" || type === "url" || type === "search" || type === "email" || type === "password";
+}
+
 export class Input {
   private readonly held = new Set<string>();
   private readonly pressed = new Set<string>();
@@ -31,14 +41,17 @@ export class Input {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     window.addEventListener("keydown", (event) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (isTextEntry(event.target)) return;
       if (!this.held.has(event.code)) this.pressed.add(event.code);
       this.held.add(event.code);
       if (this.isGameKey(event.code)) event.preventDefault();
     });
     window.addEventListener("keyup", (event) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       this.held.delete(event.code);
+    });
+    window.addEventListener("blur", () => {
+      this.held.clear();
+      this.pressed.clear();
     });
     window.addEventListener("mousemove", (event) => {
       if (!this.pointerLocked) return;
@@ -49,7 +62,12 @@ export class Input {
       this.wheel += Math.sign(event.deltaY);
     }, { passive: true });
     window.addEventListener("mousedown", (event) => {
-      if (event.button === 0 && this.pointerLocked) this.pressed.add("Mouse0");
+      if (!this.pointerLocked) return;
+      if (event.button === 0) this.pressed.add("Mouse0");
+      if (event.button === 2) this.pressed.add("Mouse2");
+    });
+    canvas.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
     });
     document.addEventListener("pointerlockchange", () => {
       this.pointerLocked = document.pointerLockElement === this.canvas;
@@ -73,7 +91,10 @@ export class Input {
       sprint: this.held.has("ShiftLeft") || this.held.has("ShiftRight"),
       action: this.pressed.has("KeyE"),
       enter: this.pressed.has("KeyF"),
-      punch: this.pressed.has("KeyQ") || this.pressed.has("Mouse0"),
+      punch: this.pressed.has("KeyQ"),
+      fire: this.pressed.has("Mouse0"),
+      altFire: this.pressed.has("Mouse2"),
+      weaponWheel: this.held.has("Tab"),
       horn: this.pressed.has("KeyR"),
       gear: this.pressed.has("KeyG"),
       cameraToggle: this.pressed.has("KeyC"),
@@ -100,6 +121,9 @@ export class Input {
   }
 
   private isGameKey(code: string): boolean {
-    return code.startsWith("Key") || code.startsWith("Arrow") || code === "Space";
+    return code.startsWith("Key")
+      || code.startsWith("Arrow")
+      || code === "Space"
+      || code === "Tab";
   }
 }

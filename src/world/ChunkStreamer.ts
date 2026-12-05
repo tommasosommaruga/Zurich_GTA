@@ -1,6 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { CHUNK_SIZE_M } from "../config/zurichConfig";
+import type { DestructionSystem } from "../gameplay/destruction/DestructionSystem";
 import { GROUP_BUILDING, GROUP_TERRAIN, interaction } from "../physics/groups";
 import { buildBuildings } from "./builders/BuildingBuilder";
 import { buildRails, buildRoads } from "./builders/RoadNetworkBuilder";
@@ -79,6 +80,7 @@ export class ChunkStreamer {
     private readonly manifest: WorldManifest,
     private readonly hooks: ChunkHooks,
     private readonly drape: DrapeRect,
+    private readonly destruction: DestructionSystem | null = null,
   ) {}
 
   get chunkCount(): number {
@@ -238,13 +240,36 @@ export class ChunkStreamer {
     }
     group.add(buildTreeMesh(chunk.trees, this.materials, ground));
 
-    for (const hull of buildings.hulls) {
-      const desc = RAPIER.ColliderDesc.convexHull(hull);
-      if (!desc) continue;
-      this.world.createCollider(
-        desc.setFriction(0.9).setCollisionGroups(interaction(GROUP_BUILDING, 0xffff)),
-        anchor,
-      );
+    for (const entry of buildings.entries) {
+      const colliders: RAPIER.Collider[] = [];
+      if (entry.hull) {
+        const desc = RAPIER.ColliderDesc.convexHull(entry.hull);
+        if (desc) {
+          colliders.push(
+            this.world.createCollider(
+              desc.setFriction(0.9).setCollisionGroups(interaction(GROUP_BUILDING, 0xffff)),
+              anchor,
+            ),
+          );
+        }
+      }
+      const buildingId = `${key}:${entry.index}`;
+      if (this.destruction) {
+        this.destruction.registerBuilding({
+          id: buildingId,
+          x: entry.x,
+          y: entry.y,
+          z: entry.z,
+          remove: () => {
+            entry.group.removeFromParent();
+            entry.group.traverse((child: THREE.Object3D) => {
+              const mesh = child as THREE.Mesh;
+              if (mesh.geometry) mesh.geometry.dispose();
+            });
+            for (const collider of colliders) this.world.removeCollider(collider, true);
+          },
+        });
+      }
     }
     for (const box of [...buildings.boxes, ...roads.bridgeBoxes]) {
       const membership = buildings.boxes.includes(box) ? GROUP_BUILDING : GROUP_TERRAIN;
@@ -275,6 +300,7 @@ export class ChunkStreamer {
 
   private unload(key: string, chunk: LoadedChunk): void {
     this.hooks.onUnload(key);
+    this.destruction?.unregisterChunk(`${key}:`);
     chunk.group.removeFromParent();
     chunk.group.traverse((child: THREE.Object3D) => {
       const mesh = child as THREE.Mesh;

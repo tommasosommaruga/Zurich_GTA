@@ -22,6 +22,7 @@ export class CameraRig {
   private chaseHeight: number = CAMERA.vehicleHeight;
   private sensitivity = 1;
   private invertY = false;
+  private shake = 0;
 
   // Scratch vectors to avoid per-frame GC allocations.
   private readonly lookVec = new THREE.Vector3();
@@ -48,6 +49,10 @@ export class CameraRig {
     this.yaw += dx * sens;
     const pitchDelta = this.invertY ? dy * sens : -dy * sens;
     this.pitch = clamp(this.pitch + pitchDelta, CAMERA.minPitch, CAMERA.maxPitch);
+  }
+
+  addShake(amount: number): void {
+    this.shake = Math.max(this.shake, amount);
   }
 
   update(
@@ -98,6 +103,13 @@ export class CameraRig {
     this.camera.position.copy(target).addScaledVector(this.dirVec, toi);
     const floorY = sampleHeight ? sampleHeight(this.camera.position.x, this.camera.position.z) + 0.65 : target.y - 1;
     this.camera.position.y = Math.max(this.camera.position.y, floorY, target.y - 0.8);
+    if (this.shake > 0) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.6;
+      this.camera.position.z += (Math.random() - 0.5) * this.shake;
+      this.shake *= 0.88;
+      if (this.shake < 0.04) this.shake = 0;
+    }
     this.camera.lookAt(target.x, target.y + 0.8, target.z);
     const fov = this.baseFov + Math.min(16, Math.abs(speed) * (plane ? 0.18 : 0.35));
     if (Math.abs(this.camera.fov - fov) > 0.2) {

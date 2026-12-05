@@ -40,6 +40,8 @@ export interface VehicleHandle {
   update(dt: number, input: ControlState | null, ctx: VehicleContext): void;
   pose(): VehiclePose;
   prompt(ctx: VehicleContext): string;
+  /** Under-fuselage release point for bombs. Plane only. */
+  bombBay?(): { x: number; y: number; z: number; vx: number; vy: number; vz: number };
   /** True for the step a plane was put back on its parking spot. */
   recovered?: boolean;
   resetUpright(): void;

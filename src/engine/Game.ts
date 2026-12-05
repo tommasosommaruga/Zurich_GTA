@@ -2,8 +2,10 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { SettingsStore, type GameSettings, type ShadowQuality } from "../config/SettingsStore";
 import { LANDMARKS, ORIGIN, PHYSICS } from "../config/zurichConfig";
+import { DestructionSystem } from "../gameplay/destruction/DestructionSystem";
 import { MissionSystem } from "../gameplay/MissionSystem";
 import { PoliceSystem } from "../gameplay/PoliceSystem";
+import { WeaponSystem } from "../gameplay/weapons/WeaponSystem";
 import {
   insideBlock,
   missionRoute,
@@ -21,7 +23,7 @@ import { CheatConsole, parseSpawn } from "./Cheats";
 import { Input, type ControlState } from "./Input";
 import { uprightness } from "../vehicles/RaycastVehicle";
 import { buildSplines, type RailSpline } from "../vehicles/spline";
-import type { VehicleContext, VehicleTuning } from "../vehicles/types";
+import type { VehicleContext, VehicleHandle, VehicleTuning } from "../vehicles/types";
 import { VehicleSystem } from "../vehicles/VehicleSystem";
 import { ChunkStreamer, type DrapeRect } from "../world/ChunkStreamer";
 import { playableDrapeRect, loadSwissImage } from "../world/ImageryDrape";
@@ -50,6 +52,7 @@ export class Game {
   private readonly input: Input;
   private readonly audio = new AudioBus();
   private readonly hud: HudOverlay;
+  private readonly uiRoot: HTMLElement;
   private readonly store = new SettingsStore();
   private readonly sunTarget = new THREE.Object3D();
   private readonly sun = new THREE.DirectionalLight("#fff4e0", 1.35);
@@ -69,6 +72,8 @@ export class Game {
   private traffic!: TrafficAndPedestrianSystem;
   private police!: PoliceSystem;
   private mission!: MissionSystem;
+  private destruction!: DestructionSystem;
+  private weapons!: WeaponSystem;
   private block!: Block;
   private stand!: StreetStand;
   private banner = "";
@@ -102,6 +107,7 @@ export class Game {
 
   constructor(root: HTMLElement) {
     const initial = this.store.get();
+    this.uiRoot = root;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, initial.dpr));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -195,6 +201,8 @@ export class Game {
       this.block.maxCz,
     );
     this.props = new InteractivePropManager(this.scene, this.world);
+    this.destruction = new DestructionSystem();
+    this.weapons = new WeaponSystem(this.uiRoot, this.scene, this.destruction);
     this.streamer = new ChunkStreamer(
       this.provider,
       this.scene,
@@ -206,6 +214,7 @@ export class Game {
         onUnload: (key) => this.props.despawn(key),
       },
       this.drape,
+      this.destruction,
     );
     this.applyPlayWindow(s);
     await this.streamer.preload(spawn.x, spawn.z, s.streamRadius);
@@ -283,6 +292,8 @@ export class Game {
     this.settingsOpen = !this.settingsOpen;
     if (this.settingsOpen && document.pointerLockElement) {
       document.exitPointerLock();
+    } else if (!this.settingsOpen && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
     }
   }
 
@@ -466,6 +477,71 @@ export class Game {
     this.flash(`SPAWNED ${kind.toUpperCase()}`);
   }
 
+  private doPunch(): void {
+    this.player.triggerPunch();
+    const here = this.player.position();
+    const sin = Math.sin(this.cameraRig.yaw);
+    const cos = Math.cos(this.cameraRig.yaw);
+    this.props.punch(here.x, here.z, sin, -cos);
+    this.wanted = Math.min(5, this.wanted + this.traffic.strike(here.x, here.z));
+  }
+
+  private updateWeapons(dt: number, control: ControlState, occupied: VehicleHandle | null): void {
+    const pose = occupied?.pose() ?? null;
+    const player = this.player.position();
+    const yaw = this.cameraRig.yaw;
+    const pitch = this.cameraRig.pitch;
+    const cosPitch = Math.cos(pitch);
+    let dirX = Math.sin(yaw) * cosPitch;
+    let dirY = Math.sin(pitch);
+    let dirZ = -Math.cos(yaw) * cosPitch;
+    let x = player.x;
+    let y = player.y + 1.2;
+    let z = player.z;
+    let speedX = 0;
+    let speedY = 0;
+    let speedZ = 0;
+    let inPlane = false;
+    if (occupied && pose) {
+      const weapon = this.weapons.currentWeapon();
+      const dropFromBay =
+        weapon === "bomb_he" || weapon === "bomb_cluster" || weapon === "nuke" || weapon === "rocket";
+      const bay = dropFromBay ? occupied.bombBay?.() : null;
+      if (bay) {
+        x = bay.x;
+        y = bay.y;
+        z = bay.z;
+        speedX = bay.vx;
+        speedY = bay.vy;
+        speedZ = bay.vz;
+        inPlane = occupied.kind === "plane";
+        dirX = pose.nose.x;
+        dirY = pose.nose.y;
+        dirZ = pose.nose.z;
+      } else {
+        x = pose.x;
+        y = pose.y + 1.1;
+        z = pose.z;
+        dirX = pose.nose.x;
+        dirY = pose.nose.y;
+        dirZ = pose.nose.z;
+        speedX = pose.nose.x * pose.speed;
+        speedY = pose.nose.y * pose.speed;
+        speedZ = pose.nose.z * pose.speed;
+        inPlane = occupied.kind === "plane";
+      }
+    }
+    this.weapons.update(
+      dt,
+      control,
+      { x, y, z, dirX, dirY, dirZ, speedX, speedY, speedZ, inPlane },
+      () => {
+        if (!occupied) this.doPunch();
+      },
+      (gx, gz) => this.sampleHeight(gx, gz),
+    );
+  }
+
   private repairCurrentVehicle(): void {
     const current = this.vehicles?.occupied;
     if (current) {
@@ -496,7 +572,7 @@ export class Game {
     if (control.settingsToggle) this.toggleSettings();
 
     const planeDrive = this.vehicles.occupied?.kind === "plane" && !this.cameraRig.freeLook;
-    if (!this.settingsOpen) {
+    if (!this.settingsOpen && !control.weaponWheel) {
       this.cameraRig.applyLook(control.lookDx, control.lookDy, control.wheel, planeDrive);
     }
     this.accumulator += dt;
@@ -567,12 +643,7 @@ export class Game {
         }
       }
       if (first && control.punch) {
-        this.player.triggerPunch();
-        const here = this.player.position();
-        const sin = Math.sin(this.cameraRig.yaw);
-        const cos = Math.cos(this.cameraRig.yaw);
-        this.props.punch(here.x, here.z, sin, -cos);
-        this.wanted = Math.min(5, this.wanted + this.traffic.strike(here.x, here.z));
+        this.doPunch();
       }
       this.health = Math.max(0, this.health - this.player.consumeFallDamage());
     }
@@ -588,9 +659,13 @@ export class Game {
             horn: false,
             action: false,
             punch: false,
+            fire: false,
+            altFire: false,
+            weaponWheel: false,
           }
       : null;
     this.vehicles.update(dt, vehicleControl, ctx);
+    if (first) this.updateWeapons(dt, control, current);
     const after = current ? current.pose() : null;
     const broughtBack = Boolean(current?.recovered);
     if (current?.recovered) current.recovered = false;
@@ -605,7 +680,15 @@ export class Game {
     const px = focus ? focus.x : playerPos.x;
     const pz = focus ? focus.z : playerPos.z;
     this.props.update(dt, Boolean(first && control.horn), px, pz, speedNow, px, pz);
-    this.traffic.update(dt, px, pz, speedNow, Boolean(first && control.horn), (x, z) => this.props.signal(x, z));
+    this.traffic.update(
+      dt,
+      px,
+      pz,
+      speedNow,
+      Boolean(first && control.horn),
+      (x, z) => this.props.signal(x, z),
+      (x, z) => this.sampleHeight(x, z),
+    );
 
     const pursuit = this.police.update(
       dt,
@@ -640,8 +723,16 @@ export class Game {
     }
     this.wanted = Math.max(
       0,
-      Math.min(5, this.wanted + this.props.consumeWanted() + this.traffic.consumeWanted()),
+      Math.min(
+        5,
+        this.wanted
+          + this.props.consumeWanted()
+          + this.traffic.consumeWanted()
+          + this.weapons.consumeWanted(),
+      ),
     );
+    const shake = this.destruction.consumeShake();
+    if (shake > 0) this.cameraRig.addShake(shake);
     const altitude = after ? after.y : playerPos.y;
     if (pursuit.busted) this.bust();
     else if (!broughtBack && (this.health <= 0 || altitude < -25)) this.waste();
@@ -704,6 +795,7 @@ export class Game {
       speed: pose?.speed ?? 0,
       altitude: this.focusVec.y,
       vehicle: occupied ? this.vehicles.kindLabel(occupied.kind) : "",
+      weapon: this.weapons?.currentLabel() ?? "",
       prompt,
       coords: `${geo.lat.toFixed(5)}, ${geo.lon.toFixed(5)}`,
       place,

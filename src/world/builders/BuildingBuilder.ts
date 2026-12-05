@@ -1,15 +1,24 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { axisBox, type OrientedBox } from "../collision";
 import { sanitizeRing } from "../geo/polygon";
 import type { CityMaterials } from "../materials";
 import { assertNever } from "../../utils/assertNever";
-import type { BakedBuilding, FacadeKind } from "../types";
+import type { BakedBuilding } from "../types";
+
+export interface BuildingEntry {
+  index: number;
+  x: number;
+  y: number;
+  z: number;
+  group: THREE.Group;
+  hull: Float32Array | null;
+}
 
 export interface BuiltBuildings {
   group: THREE.Group;
   boxes: OrientedBox[];
   hulls: Float32Array[];
+  entries: BuildingEntry[];
 }
 
 function shapeArea(points: THREE.Vector2[]): number {
@@ -206,13 +215,6 @@ function addLandmark(
   }
 }
 
-function pushGeom(bucket: Map<FacadeKind, THREE.BufferGeometry[]>, key: FacadeKind, geom: THREE.BufferGeometry | null): void {
-  if (!geom) return;
-  const list = bucket.get(key) ?? [];
-  list.push(geom);
-  bucket.set(key, list);
-}
-
 export function buildBuildings(
   buildings: BakedBuilding[],
   materials: CityMaterials,
@@ -221,9 +223,10 @@ export function buildBuildings(
   const group = new THREE.Group();
   const boxes: OrientedBox[] = [];
   const hulls: Float32Array[] = [];
-  const walls = new Map<FacadeKind, THREE.BufferGeometry[]>();
-  const roofs = new Map<FacadeKind, THREE.BufferGeometry[]>();
-  for (const building of buildings) {
+  const entries: BuildingEntry[] = [];
+  for (let index = 0; index < buildings.length; index += 1) {
+    const building = buildings[index];
+    if (!building) continue;
     const shape = footprintShape(building.footprint);
     const box = bounds(building.footprint);
     if (!Number.isFinite(box.minX)) continue;
@@ -231,61 +234,78 @@ export function buildBuildings(
     const cz = (box.minZ + box.maxZ) / 2;
     const centerGround = ground ? ground(cx, cz) : building.base;
     let minGround = centerGround;
+    let maxGround = centerGround;
     if (ground) {
       for (const pt of building.footprint) {
-        minGround = Math.min(minGround, ground(pt[0] ?? cx, pt[1] ?? cz));
+        const h = ground(pt[0] ?? cx, pt[1] ?? cz);
+        minGround = Math.min(minGround, h);
+        maxGround = Math.max(maxGround, h);
       }
     }
     // Seat the foundation below the lowest corner so buildings never float on slopes.
-    const foundationY = ground ? minGround - 1.5 : building.base;
+    const foundationY = ground ? minGround - 2.5 : building.base;
     const roofBaseY = centerGround;
     const totalHeight = Math.max(3, roofBaseY + building.height - foundationY);
 
-    const ring = insetTowardCenter(sanitizeRing(building.footprint), 1.8);
+    // Keep building colliders tight to the real walls and rooted deep below the lowest
+    // terrain corner so players/vehicles can never walk or clip underneath any building.
+    let hull: Float32Array | null = null;
+    const ring = insetTowardCenter(sanitizeRing(building.footprint), 0.15);
     if (ring.length >= 3) {
       const points: number[] = [];
-      const bottom = centerGround + 0.15;
+      const bottom = minGround - 6;
+      const top = maxGround + building.height + 2;
       for (const point of ring) {
         const x = point[0] ?? 0;
         const z = point[1] ?? 0;
-        points.push(x, bottom, z, x, bottom + building.height, z);
+        points.push(x, bottom, z, x, top, z);
       }
-      if (points.length >= 12) hulls.push(new Float32Array(points));
+      if (points.length >= 12) {
+        hull = new Float32Array(points);
+        hulls.push(hull);
+      }
     }
-    if (!shape) continue;
-    const wallTopY =
-      building.roof === "flat" ? roofBaseY + building.height : roofBaseY + building.height * 0.8;
-    const wallHeight = Math.max(2, wallTopY - foundationY);
-    const wall = extrudeWalls(shape, wallHeight, foundationY);
-    if (wall) paint(wall, tintFor(building));
-    pushGeom(walls, building.facade, wall);
-    if (building.roof !== "flat") {
-      const roofHeight = Math.max(0.4, roofBaseY + building.height - wallTopY);
-      const roof = gable(building.footprint, wallTopY, 0, roofHeight);
-      if (roof) paint(roof, tintFor(building));
-      pushGeom(roofs, building.facade, roof);
+
+    const buildingGroup = new THREE.Group();
+    buildingGroup.name = `building-${index}`;
+    if (shape) {
+      const wallTopY =
+        building.roof === "flat" ? roofBaseY + building.height : roofBaseY + building.height * 0.8;
+      const wallHeight = Math.max(2, wallTopY - foundationY);
+      const wall = extrudeWalls(shape, wallHeight, foundationY);
+      if (wall) {
+        paint(wall, tintFor(building));
+        const wallMesh = new THREE.Mesh(wall, materials.facades[building.facade]);
+        wallMesh.castShadow = true;
+        wallMesh.receiveShadow = true;
+        buildingGroup.add(wallMesh);
+      }
+      if (building.roof !== "flat") {
+        const roofHeight = Math.max(0.4, roofBaseY + building.height - wallTopY);
+        const roof = gable(building.footprint, wallTopY, 0, roofHeight);
+        if (roof) {
+          paint(roof, tintFor(building));
+          const roofMesh = new THREE.Mesh(roof, materials.roofs[building.facade]);
+          roofMesh.castShadow = true;
+          roofMesh.receiveShadow = true;
+          buildingGroup.add(roofMesh);
+        }
+      }
     }
     const groundedBuilding =
       foundationY === building.base && totalHeight === building.height
         ? building
         : { ...building, base: roofBaseY };
-    addLandmark(group, boxes, materials, groundedBuilding, box);
+    addLandmark(buildingGroup, boxes, materials, groundedBuilding, box);
+    group.add(buildingGroup);
+    entries.push({
+      index,
+      x: cx,
+      y: roofBaseY,
+      z: cz,
+      group: buildingGroup,
+      hull,
+    });
   }
-  const addMerged = (bucket: Map<FacadeKind, THREE.BufferGeometry[]>, materialOf: (key: FacadeKind) => THREE.Material) => {
-    for (const [key, geoms] of bucket) {
-      if (geoms.length === 0) continue;
-      const merged = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
-      if (!merged) continue;
-      if (geoms.length > 1) {
-        for (const geom of geoms) geom.dispose();
-      }
-      const mesh = new THREE.Mesh(merged, materialOf(key));
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    }
-  };
-  addMerged(walls, (key) => materials.facades[key]);
-  addMerged(roofs, (key) => materials.roofs[key]);
-  return { group, boxes, hulls };
+  return { group, boxes, hulls, entries };
 }

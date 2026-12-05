@@ -1,0 +1,95 @@
+html, body, #app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #8ec4e8;
+  font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+  color: #f7f4ee;
+}
+
+canvas { display: block; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; }
+
+#start, #settings {
+  pointer-events: auto;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, calc(100% - 32px));
+  padding: 28px;
+  display: grid;
+  gap: 12px;
+  background: rgba(10, 18, 28, 0.88);
+  border: 1px solid rgba(240, 193, 74, 0.7);
+  border-radius: 18px;
+}
+
+#start h1 {
+  margin: 0;
+  font-weight: 560;
+  letter-spacing: 0.18em;
+  font-size: 42px;
+}
+
+#start p, #settings p { margin: 0; line-height: 1.45; color: #d5d0c6; }
+
+#start ul { margin: 0; padding-left: 18px; color: #efe7d2; }
+
+button, select, input {
+  font: inherit;
+  border-radius: 8px;
+  border: 0;
+  padding: 10px 12px;
+}
+
+button { background: #f0c14a; color: #1b1408; cursor: pointer; }
+
+#map { position: absolute; left: 22px; bottom: 22px; width: 180px; height: 180px; }
+
+#bars { position: absolute; left: 220px; bottom: 28px; display: grid; gap: 6px; }
+
+#health { width: 180px; height: 10px; background: rgba(0, 0, 0, 0.45); border-radius: 99px; overflow: hidden; }
+#health span { display: block; height: 100%; width: 100%; background: #3ddc84; }
+
+#wanted { letter-spacing: 3px; color: #f0c14a; font-size: 18px; }
+#cash, #place, #credits, #speed, #prompt { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65); }
+#speed { position: absolute; right: 24px; bottom: 28px; font-size: 22px; }
+#prompt { position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); font-size: 18px; }
+#banner {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: 16%;
+  transform: translateX(-50%);
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f0c14a;
+  text-shadow: 0 3px 0 #1b1408;
+  white-space: nowrap;
+}
+#cheat {
+  position: absolute;
+  left: 50%;
+  bottom: 7%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  text-align: center;
+}
+#cheat-note { min-height: 1.2em; margin: 0 0 4px; font-size: 14px; }
+#cheat input {
+  width: 280px;
+  font: inherit;
+  color: #f7f4ee;
+  background: rgba(12, 16, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+#place { position: absolute; left: 22px; top: 18px; }
+#credits { position: absolute; right: 18px; top: 18px; font-size: 12px; opacity: 0.8; max-width: 280px; text-align: right; }
+
+#settings { display: none; gap: 8px; }
+#settings label { display: grid; gap: 4px; font-size: 13px; }

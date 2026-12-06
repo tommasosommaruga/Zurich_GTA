@@ -9,6 +9,9 @@ dist/
 scripts/bake/.cache/
 *.local
 
+# Regenerated world chunks (`npm run bake`). Keep manifest/roads/rails/water tracked.
+public/world/chunk_*.json
+
 # Env / secrets
 .env
 .env.*

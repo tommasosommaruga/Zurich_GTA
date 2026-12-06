@@ -61,9 +61,9 @@ export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
   externalUrl: "",
   streamRadius: 1,
   paradeplatzLock: true,
-  tilesErrorTarget: 8,
-  tilesCacheMb: 256,
-  aerialDrape: true,
+  tilesErrorTarget: 16,
+  tilesCacheMb: 160,
+  aerialDrape: false,
   showBakedBuildings: false,
 
   dpr: 1.25,

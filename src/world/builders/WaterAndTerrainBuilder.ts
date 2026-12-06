@@ -64,14 +64,30 @@ export function buildTerrainGeometry(
       const z = iz * cellZ;
       const y = heights[iz * cols + ix] ?? 0;
       positions.push(x, y, z);
-      const wet = y < 0;
-      const grass = y > 8;
-      const color = wet ? [0.45, 0.55, 0.42] : grass ? [0.45, 0.58, 0.34] : [0.62, 0.6, 0.52];
-      colors.push(color[0], color[1], color[2]);
+      // Smooth biome-like tint: lakeside pebble -> warm Swiss urban stone -> lush alpine hill green.
+      let r: number;
+      let g: number;
+      let b: number;
+      if (y < 0.2) {
+        r = 0.54;
+        g = 0.56;
+        b = 0.5;
+      } else if (y < 9) {
+        const t = Math.max(0, Math.min(1, (y - 0.2) / 8.8));
+        r = 0.78 - t * 0.1;
+        g = 0.77 - t * 0.07;
+        b = 0.73 - t * 0.13;
+      } else {
+        const t = Math.max(0, Math.min(1, (y - 9) / 14));
+        r = 0.68 - t * 0.22;
+        g = 0.70 - t * 0.08;
+        b = 0.60 - t * 0.24;
+      }
+      colors.push(r, g, b);
       if (drape) {
         uvs.push((originX + x - drape.minX) / drape.spanX, 1 - (originZ + z - drape.minZ) / drape.spanZ);
       } else {
-        uvs.push(0, 0);
+        uvs.push(x / chunkSize, 1 - z / chunkSize);
       }
     }
   }

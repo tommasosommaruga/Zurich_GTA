@@ -67,8 +67,8 @@ export function createRaycastVehicle(
       .setRotation({ x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w })
       .setCanSleep(false)
       .setCcdEnabled(true)
-      .setLinearDamping(0.18)
-      .setAngularDamping(0.55),
+      .setLinearDamping(0.2)
+      .setAngularDamping(0.35),
   );
   const volume = 8 * spec.half.x * spec.half.y * spec.half.z;
   world.createCollider(
@@ -135,6 +135,10 @@ export function createRaycastVehicle(
   });
   scene.add(group);
   let steer = 0;
+  let flippedTime = 0;
+  const upVec = new THREE.Vector3();
+  const quatScratch = new THREE.Quaternion();
+  const eulerScratch = new THREE.Euler(0, 0, 0, "YXZ");
 
   const handle: VehicleHandle = {
     id: spec.id,
@@ -161,12 +165,13 @@ export function createRaycastVehicle(
       const currentSpeed = Math.abs(poseOf(body).speed);
       const rawThrottle = input?.forward ?? 0;
       const throttle = currentSpeed >= maxSpeed && rawThrottle > 0 ? 0 : rawThrottle;
-      const targetSteer = (input?.strafe ?? 0) * spec.maxSteer * steerMult;
+      // Nose is -Z, up is +Y: positive steering turns left (A), negative turns right (D).
+      const targetSteer = -(input?.strafe ?? 0) * spec.maxSteer * steerMult;
       steer = THREE.MathUtils.damp(steer, targetSteer, arcade ? 10 : 6, dt);
       const coasting = throttle === 0 ? spec.brakeForce * (arcade ? 0.2 : 0.1) : 0;
       const braking = input ? (input.jump ? spec.brakeForce : coasting) : spec.brakeForce;
       const handbrake = Boolean(input?.jump);
-      const baseGrip = spec.frictionSlip * gripMult * (arcade ? 1.15 : 0.9);
+      const baseGrip = spec.frictionSlip * gripMult * (arcade ? 1.0 : 0.85);
       const engine = spec.engineForce * accelMult;
       spec.wheels.forEach((wheel, index) => {
         vehicle.setWheelSteering(index, wheel.steer ? steer : 0);
@@ -175,30 +180,80 @@ export function createRaycastVehicle(
         vehicle.setWheelFrictionSlip(index, handbrake && wheel.drive ? 0.45 : baseGrip);
       });
       vehicle.updateVehicle(dt, undefined, VEHICLE_WHEEL_FILTER);
-      if (lightbar) {
-        const flash = Math.sin(performance.now() / 80) > 0;
-        lightbar.red.emissiveIntensity = flash ? 3.2 : 0.15;
-        lightbar.blue.emissiveIntensity = flash ? 0.15 : 3.2;
-      }
+
       let planted = 0;
       spec.wheels.forEach((_, index) => {
         if (vehicle.wheelIsInContact(index)) planted += 1;
       });
       handle.wheelContacts = planted;
-      // The ray is only restLength + radius long. Once the belly is under the
-      // sampled road the cast starts inside the heightfield and never hits again.
+
+      // Active anti-flip stabilization: clamp violent roll/pitch spikes from bumps and
+      // gently self-right so full-throttle driving never wheelies or randomly flips.
+      const rot = body.rotation();
+      quatScratch.set(rot.x, rot.y, rot.z, rot.w);
+      upVec.set(0, 1, 0).applyQuaternion(quatScratch);
+      const ang = body.angvel();
+      const maxTiltRate = 1.2;
+      const dampedAx = THREE.MathUtils.clamp(ang.x, -maxTiltRate, maxTiltRate) * 0.85;
+      const dampedAz = THREE.MathUtils.clamp(ang.z, -maxTiltRate, maxTiltRate) * 0.85;
+      // Crisp arcade steering assist so A/D turns reliably even on uneven Swiss streets.
+      let targetAy = ang.y;
+      if (input && planted >= 2 && Math.abs(steer) > 0.01) {
+        const forwardSpeed = poseOf(body).speed;
+        const speedFactor = THREE.MathUtils.clamp(Math.abs(forwardSpeed) / 7, 0, 1);
+        const dirSign = forwardSpeed >= -0.2 ? 1 : -1;
+        const desiredYaw = steer * (arcade ? 3.2 : 1.8) * speedFactor * dirSign;
+        targetAy = THREE.MathUtils.damp(ang.y, desiredYaw, arcade ? 9 : 4, dt);
+      } else if (planted >= 2 && Math.abs(steer) <= 0.01) {
+        targetAy = THREE.MathUtils.damp(ang.y, 0, arcade ? 6 : 2.5, dt);
+      }
+      if (upVec.y < 0.97 && upVec.y > 0.35) {
+        eulerScratch.setFromQuaternion(quatScratch, "YXZ");
+        // Smoothly damp excessive roll/pitch back toward level while preserving yaw.
+        const maxTilt = spec.kind === "bus" ? 0.24 : 0.3;
+        if (Math.abs(eulerScratch.x) > maxTilt || Math.abs(eulerScratch.z) > maxTilt) {
+          eulerScratch.x = THREE.MathUtils.clamp(eulerScratch.x, -maxTilt, maxTilt);
+          eulerScratch.z = THREE.MathUtils.clamp(eulerScratch.z, -maxTilt, maxTilt);
+          quatScratch.setFromEuler(eulerScratch);
+          body.setRotation(
+            { x: quatScratch.x, y: quatScratch.y, z: quatScratch.z, w: quatScratch.w },
+            true,
+          );
+          body.setAngvel({ x: dampedAx * 0.3, y: targetAy, z: dampedAz * 0.3 }, true);
+        } else {
+          body.setAngvel({ x: dampedAx, y: targetAy, z: dampedAz }, true);
+        }
+      } else {
+        body.setAngvel({ x: dampedAx, y: targetAy, z: dampedAz }, true);
+      }
+
+      if (lightbar) {
+        const flash = Math.sin(performance.now() / 80) > 0;
+        lightbar.red.emissiveIntensity = flash ? 3.2 : 0.15;
+        lightbar.blue.emissiveIntensity = flash ? 0.15 : 3.2;
+      }
+
+      // Auto-recover if the car ever ends up upside down or sunk into terrain.
+      if (upVec.y < 0.45) flippedTime += dt;
+      else flippedTime = 0;
+
       const translation = body.translation();
       const ground = ctx.sampleHeight(translation.x, translation.z);
       const ride = rideHeight(suspensionOf(spec));
       const belly = translation.y - spec.half.y;
-      const dropped = planted < 2 && translation.y < ground + ride - 0.45;
-      if (dropped || belly < ground - 0.15) {
+      const sunkUnderGround = belly < ground - 0.2;
+      if (flippedTime > 0.65 || sunkUnderGround) {
         const velocity = body.linvel();
-        // ride + 0.12 is past a car's wheel ray, so a rescued car never touches down again.
         const reach = rayReach(suspensionOf(spec));
-        const lifted = Math.min(ground + ride + 0.12, ground + reach - 0.05);
+        const lifted = Math.min(ground + ride + 0.08, ground + reach - 0.05);
         body.setTranslation({ x: translation.x, y: lifted, z: translation.z }, true);
-        body.setLinvel({ x: velocity.x, y: 0, z: velocity.z }, true);
+        body.setLinvel({ x: velocity.x, y: Math.max(0, velocity.y), z: velocity.z }, true);
+        if (flippedTime > 0.65 || upVec.y < 0.55) {
+          const upright = quaternionFromHeading(handle.pose().heading);
+          body.setRotation({ x: upright.x, y: upright.y, z: upright.z, w: upright.w }, true);
+          body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+          flippedTime = 0;
+        }
       }
       syncPose(body, group);
       spec.wheels.forEach((wheel, index) => {

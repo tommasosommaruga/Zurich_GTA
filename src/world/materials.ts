@@ -138,6 +138,32 @@ export interface CityMaterials {
   trunk: THREE.MeshStandardMaterial;
 }
 
+function groundDetailTexture(): THREE.CanvasTexture {
+  return canvasTexture((ctx, size) => {
+    // Neutral warm base so vertex colors (urban stone, lakeside sand, alpine grass) tint cleanly.
+    ctx.fillStyle = "#e0dfd9";
+    ctx.fillRect(0, 0, size, size);
+    // Multi-scale organic mineral/turf noise (no grid lines) so ground looks natural up close.
+    for (let i = 0; i < 6000; i += 1) {
+      const x = (i * 73 + (i >> 3) * 19) % size;
+      const y = (i * 137 + (i >> 2) * 31) % size;
+      const shade = 200 + ((i * 29) % 42);
+      const w = 1 + (i % 3);
+      ctx.fillStyle = `rgb(${shade},${shade},${shade - 4})`;
+      ctx.fillRect(x, y, w, w);
+    }
+    for (let i = 0; i < 420; i += 1) {
+      const x = (i * 97) % size;
+      const y = (i * 193) % size;
+      const r = 4 + (i % 9);
+      ctx.fillStyle = i % 2 === 0 ? "rgba(180, 178, 168, 0.14)" : "rgba(240, 238, 230, 0.12)";
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, 256);
+}
+
 export function createCityMaterials(): CityMaterials {
   const facadeDefs: Record<FacadeKind, FacadeRecipe> = {
     sandstone: {
@@ -238,14 +264,18 @@ export function createCityMaterials(): CityMaterials {
   });
 
   const roadTex = asphaltTexture();
-  roadTex.repeat.set(4, 4);
+  roadTex.repeat.set(1, 1);
+  const groundTex = groundDetailTexture();
+  groundTex.repeat.set(28, 28);
+  groundTex.anisotropy = 8;
 
   return {
     facades,
     roofs,
     terrain: new THREE.MeshStandardMaterial({
+      map: groundTex,
       vertexColors: true,
-      roughness: 0.95,
+      roughness: 0.96,
       metalness: 0,
     }),
     road: new THREE.MeshStandardMaterial({
@@ -253,11 +283,17 @@ export function createCityMaterials(): CityMaterials {
       vertexColors: true,
       roughness: 0.88,
       metalness: 0.04,
+      side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     }),
-    rail: new THREE.MeshStandardMaterial({ color: "#8d949c", roughness: 0.45, metalness: 0.6 }),
+    rail: new THREE.MeshStandardMaterial({
+      color: "#8d949c",
+      roughness: 0.45,
+      metalness: 0.6,
+      side: THREE.DoubleSide,
+    }),
     water,
     tree: new THREE.MeshStandardMaterial({ color: "#2f6b3a", roughness: 0.85 }),
     trunk: new THREE.MeshStandardMaterial({ color: "#6b4a32", roughness: 0.9 }),

@@ -14,7 +14,7 @@ export const PLAYABLE_HALF_EXTENT_M = 1800;
 export const CHUNK_SIZE_M = 250;
 export const TERRAIN_CELLS = 25;
 /** Largest step between neighboring 10 m terrain vertices. Steeper faces drop cars. */
-export const MAX_TERRAIN_STEP_M = 1.2;
+export const MAX_TERRAIN_STEP_M = 4.5;
 
 export const PHYSICS = {
   fixedDt: 1 / 60,

@@ -137,16 +137,17 @@ export class PlayerController {
     );
     const movement = this.controller.computedMovement();
     const next = { x: translation.x + movement.x, y: translation.y + movement.y, z: translation.z + movement.z };
+    let clampedToFloor = false;
     if (!inWater && sampleHeight) {
-      const minY = sampleHeight(next.x, next.z) + PHYSICS.playerHalfHeight + PHYSICS.playerRadius + 0.04;
+      const minY = sampleHeight(next.x, next.z) + PHYSICS.playerHalfHeight + PHYSICS.playerRadius + 0.02;
       if (next.y < minY) {
         next.y = minY;
         this.verticalVelocity = Math.max(0, this.verticalVelocity);
-        this.grounded = true;
+        clampedToFloor = true;
       }
     }
     this.body.setNextKinematicTranslation(next);
-    this.grounded = (this.controller.computedGrounded() || this.grounded) && !inWater;
+    this.grounded = (this.controller.computedGrounded() || clampedToFloor) && !inWater;
     if (this.grounded && this.verticalVelocity < 0) this.verticalVelocity = -1.2;
     if (!this.grounded) this.fallSpeed = Math.min(this.fallSpeed, this.verticalVelocity);
     this.group.position.set(next.x, next.y, next.z);

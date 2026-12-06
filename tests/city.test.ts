@@ -3,6 +3,7 @@ import { lv95ToWgs84, project, unproject, wgs84ToLv95 } from "../src/world/geo/p
 import { clipPolyline, pointInRing } from "../src/world/geo/polygon";
 import { packHeightfield, sampleRowMajor } from "../src/world/geo/heightfield";
 import { classifyBuilding } from "../src/world/classifyBuilding";
+import { buildRoads } from "../src/world/builders/RoadNetworkBuilder";
 
 describe("zurich projection", () => {
   it("moves north toward negative Z and east toward positive X", () => {
@@ -67,5 +68,32 @@ describe("city geometry", () => {
     const tower = classifyBuilding({ building: "office", "building:levels": "20" }, 47.385, 8.52);
     expect(tower.height).toBeCloseTo(63);
     expect(tower.facade).toBe("glass");
+  });
+
+  it("seats dry-land roads directly on the terrain even if baked as bridge", () => {
+    const built = buildRoads(
+      [
+        {
+          kind: "primary",
+          width: 8,
+          bridge: true,
+          points: [
+            { x: 0, y: 5.5, z: 0 },
+            { x: 20, y: 5.5, z: 0 },
+          ],
+        },
+      ],
+      (x) => 1.5 + x * 0.05,
+    );
+    const pos = built.geometry.getAttribute("position");
+    expect(pos.count).toBeGreaterThan(0);
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const groundY = 1.5 + x * 0.05;
+      expect(y - groundY).toBeGreaterThanOrEqual(0.04);
+      expect(y - groundY).toBeLessThanOrEqual(0.25);
+    }
+    expect(built.bridgeBoxes.length).toBe(0);
   });
 });

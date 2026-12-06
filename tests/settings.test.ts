@@ -21,7 +21,7 @@ describe("SettingsStore", () => {
     expect(s.provider).toBe("live-swisstopo");
     expect(s.paradeplatzLock).toBe(true);
     expect(s.streamRadius).toBe(1);
-    expect(s.tilesErrorTarget).toBe(8);
+    expect(s.tilesErrorTarget).toBe(16);
   });
 
   it("clamps out-of-range values and falls back on invalid enums", () => {

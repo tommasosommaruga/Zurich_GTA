@@ -8,6 +8,8 @@ import { ORIGIN } from "../../config/zurichConfig";
 const DRACO_DECODER_PATH = "https://www.gstatic.com/draco/versioned/decoders/1.5.7/";
 const ERROR_THROTTLE_MS = 5000;
 const BYTES_PER_MB = 1024 * 1024;
+/** Fine vertical seat so swisstopo 3D building bases sit flush with the Paradeplatz street level. */
+const TILES_GROUND_SEAT_M = 1.8;
 
 let sharedDraco: DRACOLoader | null = null;
 
@@ -62,7 +64,7 @@ export class LiveTilesLayer {
         new ReorientationPlugin({
           lat: (ORIGIN.lat * Math.PI) / 180,
           lon: (ORIGIN.lon * Math.PI) / 180,
-          height: ORIGIN.lakeElevationM,
+          height: ORIGIN.lakeElevationM + TILES_GROUND_SEAT_M,
           azimuth: Math.PI,
           recenter: true,
         }),
@@ -168,9 +170,9 @@ export class LiveTilesLayer {
 
   private configureRenderer(tiles: TilesRenderer): void {
     tiles.errorTarget = this.budget.errorTarget;
-    const perTilesetMb = Math.max(64, Math.floor(this.budget.cacheMb / Math.max(1, this.urls.length)));
-    tiles.lruCache.minSize = 160;
-    tiles.lruCache.maxSize = Math.max(500, Math.round(perTilesetMb * 4));
+    const perTilesetMb = Math.max(48, Math.floor(this.budget.cacheMb / Math.max(1, this.urls.length)));
+    tiles.lruCache.minSize = 100;
+    tiles.lruCache.maxSize = Math.min(360, Math.round(perTilesetMb * 2.2));
     tiles.lruCache.maxBytesSize = perTilesetMb * BYTES_PER_MB;
   }
 }

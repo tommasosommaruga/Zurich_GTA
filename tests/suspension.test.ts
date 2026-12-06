@@ -12,12 +12,12 @@ import {
 } from "../src/vehicles/suspension";
 
 const car: SuspensionGeometry & { travel: number; halfY: number } = {
-  hardpointY: -0.36,
-  restLength: 0.34,
+  hardpointY: -0.34,
+  restLength: 0.36,
   radius: 0.34,
-  stiffness: 22,
+  stiffness: 28,
   wheelCount: 4,
-  travel: 0.28,
+  travel: 0.32,
   halfY: 0.48,
 };
 
@@ -34,7 +34,7 @@ const bus: SuspensionGeometry & { travel: number; halfY: number } = {
 describe("wheel suspension", () => {
   it("shares the car's weight across four wheels without burying the body", () => {
     const compression = equilibriumCompression(car.stiffness, car.wheelCount);
-    expect(compression).toBeCloseTo(SUSPENSION_GRAVITY / 88, 5);
+    expect(compression).toBeCloseTo(SUSPENSION_GRAVITY / (car.stiffness * car.wheelCount), 5);
     const ride = rideHeight(car);
     expect(ride).toBeCloseTo(-car.hardpointY + car.restLength - compression + car.radius, 5);
     expect(ride - car.halfY).toBeGreaterThan(0.35);

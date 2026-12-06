@@ -21,10 +21,11 @@ const ASPHALT: Record<RoadKind, THREE.Color> = {
   rail: new THREE.Color("#6d6458"),
 };
 
-const SIDEWALK = new THREE.Color("#b7b1a6");
+const SIDEWALK = new THREE.Color("#c8c2b6");
 const MARKING = new THREE.Color("#ffffff");
-const ROAD_LIFT_M = 0.14;
-const RAIL_LIFT_M = 0.18;
+const ROAD_LIFT_M = 0.16;
+const RAIL_LIFT_M = 0.22;
+const WATER_BRIDGE_Y_M = 0.65;
 /** Max segment length before subdividing so road quads hug the terrain grid with no gaps. */
 const MAX_SUBDIV_SPAN_M = 3.5;
 /** Sharp enough to be a junction rather than a bend in the carriageway. */
@@ -90,8 +91,9 @@ function band(
   b1: XYZ,
   color: THREE.Color,
 ): void {
-  pushTri(positions, colors, normals, a0, b0, b1, color);
-  pushTri(positions, colors, normals, a0, b1, a1, color);
+  // Counter-clockwise when viewed from +Y so roads and sidewalks face upward.
+  pushTri(positions, colors, normals, a0, b1, b0, color);
+  pushTri(positions, colors, normals, a0, a1, b1, color);
 }
 
 function mix(a: XYZ, b: XYZ, t: number): XYZ {
@@ -147,14 +149,15 @@ function offsets(
       const gl = ground(lx, lz);
       const gr = ground(rx, rz);
       const gc = ground(current.x, current.z);
-      if (isBridge) {
-        const deckY = Math.max(current.y, gc) + lift;
-        ly = Math.max(deckY, gl + lift);
-        ry = Math.max(deckY, gr + lift);
+      const overWater = isBridge && gc < 0.05;
+      if (overWater) {
+        // Only elevate above water; dry-land segments always sit flush on the terrain.
+        ly = Math.max(WATER_BRIDGE_Y_M, gl + lift);
+        ry = Math.max(WATER_BRIDGE_Y_M, gr + lift);
       } else {
-        // Match terrain height at both edges & center so terrain triangles never poke through the road.
-        ly = Math.max(gl, gc) + lift;
-        ry = Math.max(gr, gc) + lift;
+        // Sit directly on the terrain at each road edge.
+        ly = gl + lift;
+        ry = gr + lift;
       }
     } else {
       ly = current.y + lift;
@@ -248,12 +251,12 @@ export function buildRoads(roads: BakedRoad[], ground?: GroundSampler): BuiltRoa
   for (const road of roads) {
     if (road.points.length < 2) continue;
     const half = road.width / 2;
-    const dense = road.bridge ? road.points : subdividePoints(road.points, MAX_SUBDIV_SPAN_M);
+    const dense = subdividePoints(road.points, MAX_SUBDIV_SPAN_M);
     const tierLift =
       road.kind === "motorway" || road.kind === "primary"
-        ? ROAD_LIFT_M + 0.03
+        ? ROAD_LIFT_M + 0.025
         : road.kind === "secondary"
-          ? ROAD_LIFT_M + 0.015
+          ? ROAD_LIFT_M + 0.012
           : ROAD_LIFT_M;
     const { left, right } = offsets(dense, half, tierLift, ground, road.bridge);
     const asphalt = ASPHALT[road.kind];
@@ -297,8 +300,8 @@ export function buildRoads(roads: BakedRoad[], ground?: GroundSampler): BuiltRoa
         const midZ = (a.z + b.z) / 2;
         const deckY = (l0.y + l1.y + r0.y + r1.y) / 4;
         const groundHere = ground ? ground(midX, midZ) : deckY;
-        // Only build elevated bridge deck colliders and guardrails on true elevated spans (e.g. over the Limmat).
-        if (deckY > groundHere + 2.0) {
+        // Only build bridge deck colliders and guardrails over actual water crossings.
+        if (groundHere < 0.05 && deckY > groundHere + 0.3) {
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const length = Math.hypot(dx, dz);
@@ -313,16 +316,22 @@ export function buildRoads(roads: BakedRoad[], ground?: GroundSampler): BuiltRoa
             ...rotation,
           });
           const railColor = new THREE.Color("#d9d4cc");
-          band(positions, colors, normals, l0, l1, raised(l0, 0.75), raised(l1, 0.75), railColor);
-          band(positions, colors, normals, r0, r1, raised(r0, 0.75), raised(r1, 0.75), railColor);
+          band(positions, colors, normals, l0, l1, raised(l0, 0.7), raised(l1, 0.7), railColor);
+          band(positions, colors, normals, r0, r1, raised(r0, 0.7), raised(r1, 0.7), railColor);
         }
       }
     }
+  }
+  const uvs = new Float32Array((positions.length / 3) * 2);
+  for (let i = 0, u = 0; i < positions.length; i += 3, u += 2) {
+    uvs[u] = (positions[i] ?? 0) * 0.18;
+    uvs[u + 1] = (positions[i + 2] ?? 0) * 0.18;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   geometry.computeBoundingSphere();
   return { geometry, bridgeBoxes };
 }

@@ -22,9 +22,43 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const ELEVATION_LINES = 12;
-const ELEVATION_POINTS = 16;
-const ELEVATION_CACHE = path.join(CACHE_DIR, "elevation.json");
+const ELEVATION_LINES = 81;
+const ELEVATION_POINTS = 81;
+const ELEVATION_CACHE = path.join(CACHE_DIR, "elevation-81.json");
+
+async function fetchElevationLine(
+  i: number,
+  lines: number,
+  pointsPerLine: number,
+): Promise<number[]> {
+  const z = -PLAYABLE_HALF_EXTENT_M + (i / (lines - 1)) * PLAYABLE_HALF_EXTENT_M * 2;
+  const start = unproject(-PLAYABLE_HALF_EXTENT_M, z, ORIGIN);
+  const end = unproject(PLAYABLE_HALF_EXTENT_M, z, ORIGIN);
+  const a = wgs84ToLv95(start.lat, start.lon);
+  const b = wgs84ToLv95(end.lat, end.lon);
+  const geom = JSON.stringify({ type: "LineString", coordinates: [[a.e, a.n], [b.e, b.n]] });
+  const url = `${HEIGHT_PROFILE_URL}?sr=2056&nb_points=${pointsPerLine}&geom=${encodeURIComponent(geom)}`;
+  const row = new Array<number>(pointsPerLine).fill(Number.NaN);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) {
+        const points = (await response.json()) as Array<{ alts?: { DTM2?: number; COMB?: number } }>;
+        points.forEach((point, index) => {
+          const height = point.alts?.DTM2 ?? point.alts?.COMB;
+          if (typeof height === "number" && index < pointsPerLine) {
+            row[index] = height - ORIGIN.lakeElevationM;
+          }
+        });
+        return row;
+      }
+    } catch (error) {
+      if (attempt === 2) console.warn(`elevation line ${i + 1} failed`, error);
+    }
+    await delay(250 * (attempt + 1));
+  }
+  return row;
+}
 
 async function elevationSampler(): Promise<(x: number, z: number) => number> {
   const lines = ELEVATION_LINES;
@@ -34,41 +68,38 @@ async function elevationSampler(): Promise<(x: number, z: number) => number> {
     const cached = JSON.parse(await readFile(ELEVATION_CACHE, "utf8")) as number[][];
     if (cached.length === lines && cached.every((row) => row.length === pointsPerLine && row.every((value) => Number.isFinite(value)))) {
       grid = cached;
-      console.log("elevation cache");
+      console.log("elevation cache (81x81)");
     }
   } catch {
     grid = null;
   }
   if (!grid) {
+    const raw: number[][] = new Array(lines);
+    const batchSize = 6;
+    for (let startIdx = 0; startIdx < lines; startIdx += batchSize) {
+      const indices = Array.from(
+        { length: Math.min(batchSize, lines - startIdx) },
+        (_, offset) => startIdx + offset,
+      );
+      const batch = await Promise.all(
+        indices.map((idx) => fetchElevationLine(idx, lines, pointsPerLine)),
+      );
+      batch.forEach((row, offset) => {
+        raw[startIdx + offset] = row;
+      });
+      console.log(`elevation lines ${Math.min(lines, startIdx + batchSize)}/${lines}`);
+      await delay(120);
+    }
     grid = [];
     for (let i = 0; i < lines; i += 1) {
-      const z = -PLAYABLE_HALF_EXTENT_M + (i / (lines - 1)) * PLAYABLE_HALF_EXTENT_M * 2;
-      const start = unproject(-PLAYABLE_HALF_EXTENT_M, z, ORIGIN);
-      const end = unproject(PLAYABLE_HALF_EXTENT_M, z, ORIGIN);
-      const a = wgs84ToLv95(start.lat, start.lon);
-      const b = wgs84ToLv95(end.lat, end.lon);
-      const geom = JSON.stringify({ type: "LineString", coordinates: [[a.e, a.n], [b.e, b.n]] });
-      const url = `${HEIGHT_PROFILE_URL}?sr=2056&nb_points=${pointsPerLine}&geom=${encodeURIComponent(geom)}`;
-      const row = new Array<number>(pointsPerLine).fill(Number.NaN);
-      try {
-        const response = await fetch(url);
-        if (response.ok) {
-          const points = (await response.json()) as Array<{ alts?: { DTM2?: number; COMB?: number } }>;
-          points.forEach((point, index) => {
-            const height = point.alts?.DTM2 ?? point.alts?.COMB;
-            if (typeof height === "number" && index < pointsPerLine) row[index] = height - ORIGIN.lakeElevationM;
-          });
-        }
-      } catch (error) {
-        console.warn("elevation profile failed", error);
-      }
+      const row = raw[i] ?? new Array<number>(pointsPerLine).fill(Number.NaN);
       const previous = grid[grid.length - 1];
       for (let index = 0; index < row.length; index += 1) {
-        if (!Number.isFinite(row[index])) row[index] = previous?.[index] ?? 2.4;
+        if (!Number.isFinite(row[index])) {
+          row[index] = previous?.[index] ?? row[Math.max(0, index - 1)] ?? 2.4;
+        }
       }
       grid.push(row);
-      console.log(`elevation line ${i + 1}/${lines}`);
-      await delay(350);
     }
     await mkdir(CACHE_DIR, { recursive: true });
     await writeFile(ELEVATION_CACHE, JSON.stringify(grid));

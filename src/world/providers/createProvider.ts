@@ -42,7 +42,7 @@ export class ChunkWorldProvider implements WorldDataProvider {
   }
 
   async loadManifest(): Promise<WorldManifest> {
-    const manifest = await readJson<WorldManifest>("/world/manifest.json");
+    const manifest = await readJson<WorldManifest>("world/manifest.json");
     if (!manifest) {
       this.useFallback = true;
       return createFallbackManifest();
@@ -53,22 +53,22 @@ export class ChunkWorldProvider implements WorldDataProvider {
 
   async loadChunk(cx: number, cz: number): Promise<BakedChunk | null> {
     if (this.useFallback) return createFallbackChunk(cx, cz);
-    return readJson<BakedChunk>(`/world/chunk_${cx}_${cz}.json`);
+    return readJson<BakedChunk>(`world/chunk_${cx}_${cz}.json`);
   }
 
   async loadRoads(): Promise<RoadGraphFile> {
     if (this.useFallback) return createFallbackRoads();
-    return (await readJson<RoadGraphFile>("/world/roads.json")) ?? { nodes: [], edges: [] };
+    return (await readJson<RoadGraphFile>("world/roads.json")) ?? { nodes: [], edges: [] };
   }
 
   async loadRails(): Promise<RailFile> {
     if (this.useFallback) return createFallbackRails();
-    return (await readJson<RailFile>("/world/rails.json")) ?? { splines: [] };
+    return (await readJson<RailFile>("world/rails.json")) ?? { splines: [] };
   }
 
   async loadWater(): Promise<WaterFile> {
     if (this.useFallback) return createFallbackWater();
-    return (await readJson<WaterFile>("/world/water.json")) ?? { polygons: [] };
+    return (await readJson<WaterFile>("world/water.json")) ?? { polygons: [] };
   }
 }
 

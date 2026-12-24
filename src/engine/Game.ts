@@ -21,6 +21,7 @@ import { AudioBus } from "./AudioBus";
 import { CameraRig } from "./CameraRig";
 import { CheatConsole, parseSpawn } from "./Cheats";
 import { Input, type ControlState } from "./Input";
+import { XRManager } from "./XRManager";
 import { uprightness } from "../vehicles/RaycastVehicle";
 import { buildSplines, type RailSpline } from "../vehicles/spline";
 import type { VehicleContext, VehicleHandle, VehicleTuning } from "../vehicles/types";
@@ -80,6 +81,7 @@ export class Game {
   private bannerTime = 0;
   private readonly stolen = new Set<string>();
   private cameraRig!: CameraRig;
+  private readonly xr: XRManager;
   private special!: SpecialSites;
   private live!: LiveTilesLayer;
   private manifest!: WorldManifest;
@@ -118,6 +120,23 @@ export class Game {
     root.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(initial.fov, window.innerWidth / window.innerHeight, 0.15, 20000);
+    this.xr = new XRManager(this.renderer, this.scene, this.camera, {
+      onSessionStart: () => {
+        // The DOM start screen is invisible in immersive mode — begin here.
+        this.started = true;
+        this.audio.resume();
+      },
+      onSessionEnd: () => {
+        if (this.player) this.player.group.visible = this.player.active;
+      },
+      onHeadOrientation: (yaw, pitch) => {
+        const rig = this.cameraRig;
+        if (rig) {
+          rig.yaw = yaw;
+          rig.pitch = pitch;
+        }
+      },
+    });
     this.input = new Input(this.renderer.domElement);
     this.hud = new HudOverlay(root);
     this.provider = createProvider(initial.provider, initial.externalUrl);
@@ -246,6 +265,25 @@ export class Game {
       this.scene,
       missionRoute(this.roads, this.stand, this.block, 4, 42),
     );
+    this.xr.bindRigSource({
+      foot: () => {
+        const position = this.player.position();
+        return {
+          x: position.x,
+          y: position.y - (PHYSICS.playerHalfHeight + PHYSICS.playerRadius),
+          z: position.z,
+        };
+      },
+      vehicle: () => {
+        const occupied = this.vehicles.occupied;
+        if (!occupied) return null;
+        const pose = occupied.pose();
+        return { x: pose.x, y: pose.y, z: pose.z, heading: pose.heading, kind: occupied.kind };
+      },
+      setAvatarVisible: (visible) => {
+        this.player.group.visible = visible;
+      },
+    });
     this.attachTiles();
     this.streamer.setAerialDrape(s.aerialDrape);
 
@@ -557,6 +595,7 @@ export class Game {
     this.fpsAvg = Math.round(1000 / Math.max(1, this.frameMsAvg));
 
     const control = this.input.read();
+    if (this.xr.isPresenting()) this.xr.applyXRControl(control);
     if (!this.started) {
       this.draw(control);
       return;
@@ -745,14 +784,19 @@ export class Game {
     else this.focusVec.set(player.x, player.y + 0.4, player.z);
 
     const mode = occupied ? occupied.kind : "foot";
-    this.cameraRig.update(
-      this.focusVec,
-      mode,
-      pose?.speed ?? 0,
-      pose?.nose ?? null,
-      occupied ? (occupied.body as RAPIER.RigidBody) : this.player.body,
-      (x, z) => this.sampleHeight(x, z),
-    );
+    if (this.xr.isPresenting()) {
+      // Headset pose owns the camera; the player rig carries position & heading.
+      this.xr.updateRig();
+    } else {
+      this.cameraRig.update(
+        this.focusVec,
+        mode,
+        pose?.speed ?? 0,
+        pose?.nose ?? null,
+        occupied ? (occupied.body as RAPIER.RigidBody) : this.player.body,
+        (x, z) => this.sampleHeight(x, z),
+      );
+    }
     this.sun.position.set(
       this.focusVec.x + this.sunOffset.x,
       this.focusVec.y + this.sunOffset.y,
@@ -764,6 +808,7 @@ export class Game {
     this.camera.updateMatrixWorld();
     this.live?.update();
     this.renderer.render(this.scene, this.camera);
+    if (this.xr.isPresenting()) return; // DOM HUD & minimap are invisible in immersive mode
 
     this.perf.fps = this.fpsAvg;
     this.perf.frameMs = this.frameMsAvg;
